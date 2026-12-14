@@ -8,7 +8,12 @@
 
 > 所有录音、特征与分数都在当前设备上处理；没有账号、没有上传、没有分析追踪。
 
+**GitHub 仓库：** <https://github.com/feixiangdesanxiu/voxa>  
+**在线体验（GitHub Pages）：** <https://feixiangdesanxiu.github.io/voxa/>
+
 ## 一分钟上手
+
+**直接在线使用：** 打开 <https://feixiangdesanxiu.github.io/voxa/> 并允许麦克风即可（HTTPS 页面，手机浏览器也可使用）。
 
 **Windows：**
 
