@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- IMPORTANT: label order MUST match the model's output logit order
+	     (ml/model.py VOICE_TYPES / TECHNIQUES / VOWELS). Do NOT sort these.
+	     The model's own embedded metadata is the source of truth. -->
+	<key>QualityMetrics</key>
+	<array>
+		<string>brightness</string>
+		<string>breathiness</string>
+		<string>strain</string>
+		<string>power</string>
+		<string>stability</string>
+	</array>
+	<key>Techniques</key>
+	<array>
+		<string>belt</string>
+		<string>falsetto</string>
+		<string>vibrato</string>
+		<string>straight</string>
+		<string>breathy</string>
+		<string>nasal</string>
+		<string>mixed</string>
+	</array>
+	<key>VoiceTypes</key>
+	<array>
+		<string>soprano</string>
+		<string>mezzo-soprano</string>
+		<string>alto</string>
+		<string>tenor</string>
+		<string>baritone</string>
+		<string>bass</string>
+	</array>
+	<key>Vowels</key>
+	<array>
+		<string>a</string>
+		<string>e</string>
+		<string>i</string>
+		<string>o</string>
+		<string>u</string>
+		<string>schwa</string>
+	</array>
+</dict>
+</plist>

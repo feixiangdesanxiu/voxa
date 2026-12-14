@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>VOXA · 流行声乐教练</title>
+    <meta
+      name="description"
+      content="VOXA 是一款本机运行的流行声乐练习软件。用气息与支撑、共鸣与咬字、声带与闭合、音调四项训练，获得分数、问题诊断和下一步指导。"
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#070c11" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta http-equiv="Permissions-Policy" content="microphone=(self)" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+    <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#view">跳到主要内容</a>
+    <div id="app">
+      <div class="boot-screen" role="status" aria-live="polite">
+        <div class="boot-logo" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <strong>VOXA</strong>
+        <p>正在调好你的练习室…</p>
+      </div>
+    </div>
+    <dialog id="modal" class="modal" aria-label="确认操作"></dialog>
+    <div id="toast-root" class="toast-root" aria-live="polite"></div>
+    <noscript>
+      <div class="noscript">
+        <strong>需要开启 JavaScript</strong>
+        <p>VOXA 在浏览器本机完成录音与声学分析，请启用 JavaScript 后刷新页面。</p>
+      </div>
+    </noscript>
+  </body>
+</html>

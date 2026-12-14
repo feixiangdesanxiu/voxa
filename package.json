@@ -1,0 +1,13 @@
+{
+  "name": "voxa-pop-vocal-coach",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "VOXA 流行声乐教练：气息、共鸣咬字、声带闭合与音调训练，本地运行 Vibrato v2.2 声学模型。",
+  "scripts": {
+    "start": "python serve.py",
+    "test": "node tests/run-tests.mjs",
+    "test:e2e": "node tests/e2e-browser.mjs",
+    "export:model": "python training/export_vibrato.py"
+  }
+}

@@ -1,0 +1,255 @@
+{
+  "name": "Vibrato v2.2 quality backbone",
+  "source": "Vibrato-ai/vibrato-v2",
+  "sourceUrl": "https://huggingface.co/Vibrato-ai/vibrato-v2",
+  "license": "Apache-2.0",
+  "version": "2.2",
+  "checkpointEpoch": 47,
+  "sampleRate": 16000,
+  "windowSamples": 4000,
+  "windowSeconds": 0.25,
+  "qualityDims": [
+    "brightness",
+    "breathiness",
+    "strain",
+    "power",
+    "stability"
+  ],
+  "outputs": [
+    {
+      "name": "brightness",
+      "index": 0
+    },
+    {
+      "name": "breathiness",
+      "index": 1
+    },
+    {
+      "name": "strain",
+      "index": 2
+    },
+    {
+      "name": "power",
+      "index": 3
+    },
+    {
+      "name": "stability",
+      "index": 4
+    }
+  ],
+  "inputLayout": "channel-first [1, 4000]; raw normalized amplitude, no feature scaling",
+  "normalizer": {
+    "cpps": [
+      -1.0397498512268066,
+      18.747493438720703
+    ],
+    "log_jitter": [
+      -1.0183209976861811,
+      0.7725233026815143
+    ],
+    "log_shimmer": [
+      -0.06400349332120424,
+      1.3032724511257663
+    ],
+    "log_f0std": [
+      -1.1812521436908594,
+      0.6060714383986643
+    ],
+    "centroid": [
+      369.55087571615707,
+      2767.1811308693004
+    ],
+    "dbfs": [
+      -63.51585933507726,
+      -0.3571125450338961
+    ]
+  },
+  "layers": [
+    {
+      "name": "conv1",
+      "type": "conv1d",
+      "kernel": 7,
+      "stride": 2,
+      "padding": 3,
+      "inChannels": 1,
+      "outChannels": 32,
+      "relu": true,
+      "weights": {
+        "name": "conv1.weight",
+        "layer": "conv1",
+        "kind": "conv1d",
+        "offset": 0,
+        "length": 224
+      },
+      "bias": {
+        "name": "conv1.bias",
+        "layer": "conv1",
+        "kind": "bias",
+        "offset": 224,
+        "length": 32
+      }
+    },
+    {
+      "name": "conv2",
+      "type": "conv1d",
+      "kernel": 5,
+      "stride": 2,
+      "padding": 2,
+      "inChannels": 32,
+      "outChannels": 64,
+      "relu": true,
+      "weights": {
+        "name": "conv2.weight",
+        "layer": "conv2",
+        "kind": "conv1d",
+        "offset": 256,
+        "length": 10240
+      },
+      "bias": {
+        "name": "conv2.bias",
+        "layer": "conv2",
+        "kind": "bias",
+        "offset": 10496,
+        "length": 64
+      }
+    },
+    {
+      "name": "conv3",
+      "type": "conv1d",
+      "kernel": 3,
+      "stride": 2,
+      "padding": 1,
+      "inChannels": 64,
+      "outChannels": 128,
+      "relu": true,
+      "weights": {
+        "name": "conv3.weight",
+        "layer": "conv3",
+        "kind": "conv1d",
+        "offset": 10560,
+        "length": 24576
+      },
+      "bias": {
+        "name": "conv3.bias",
+        "layer": "conv3",
+        "kind": "bias",
+        "offset": 35136,
+        "length": 128
+      }
+    },
+    {
+      "name": "conv4",
+      "type": "conv1d",
+      "kernel": 3,
+      "stride": 2,
+      "padding": 1,
+      "inChannels": 128,
+      "outChannels": 256,
+      "relu": true,
+      "weights": {
+        "name": "conv4.weight",
+        "layer": "conv4",
+        "kind": "conv1d",
+        "offset": 35264,
+        "length": 98304
+      },
+      "bias": {
+        "name": "conv4.bias",
+        "layer": "conv4",
+        "kind": "bias",
+        "offset": 133568,
+        "length": 256
+      }
+    },
+    {
+      "name": "quality_fc1",
+      "type": "linear",
+      "inFeatures": 256,
+      "outFeatures": 128,
+      "relu": true,
+      "weights": {
+        "name": "quality_fc1.weight",
+        "layer": "quality_fc1",
+        "kind": "linear",
+        "offset": 133824,
+        "length": 32768
+      },
+      "bias": {
+        "name": "quality_fc1.bias",
+        "layer": "quality_fc1",
+        "kind": "bias",
+        "offset": 166592,
+        "length": 128
+      }
+    },
+    {
+      "name": "quality_out",
+      "type": "linear",
+      "inFeatures": 128,
+      "outFeatures": 5,
+      "sigmoid": true,
+      "weights": {
+        "name": "quality_out.weight",
+        "layer": "quality_out",
+        "kind": "linear",
+        "offset": 166720,
+        "length": 640
+      },
+      "bias": {
+        "name": "quality_out.bias",
+        "layer": "quality_out",
+        "kind": "bias",
+        "offset": 167360,
+        "length": 5
+      }
+    }
+  ],
+  "paramCount": 167365,
+  "binFile": "vibrato-v2_2-quality.bin",
+  "binSha256": "f929d2c41a81569fc17565d6b4d42827a5924c21a7b26da750bdb1af1639cca3",
+  "sourceCheckpointSha256": "0aa788bbe65739c76fca4427824c12e6bcd999ba049e18c5b2e6e0d1b0097c17",
+  "validation": {
+    "source": "Vibrato v2.2 model card (held-out singers)",
+    "technique_accuracy": 0.696,
+    "technique_macro_f1": 0.463,
+    "vowel_accuracy": 0.747,
+    "quality_r2": {
+      "brightness": 0.787,
+      "breathiness": 0.643,
+      "strain": 0.377,
+      "power": 0.973,
+      "stability": 0.05
+    },
+    "notes": [
+      "stability is not reliable (R2 0.05); this app uses direct f0 dispersion instead",
+      "vibrato / nasal / mixed / schwa logits are untrained and are not shipped",
+      "voice type / fach head is omitted",
+      "trained on 20 professional singers (VocalSet, 8.8 h, CC BY 4.0)"
+    ]
+  },
+  "trainingHeadReportedValidation": {
+    "technique_macro_f1": 0.3982589323991897,
+    "vowel_accuracy": 0.7549528301886792,
+    "mean_quality_r2": 0.5386532571820057,
+    "quality_r2": {
+      "brightness": 0.7371086580887959,
+      "breathiness": 0.49999114814847334,
+      "strain": 0.41629652116575255,
+      "power": 0.95920584189107,
+      "stability": 0.08066411661593742
+    },
+    "technique_accuracy": 0.6272912423625254,
+    "voice_accuracy": 0.19646098003629764,
+    "balanced": 0.5639550065899582
+  },
+  "runtime": {
+    "note": "BatchNorm folded into convolution (eps=1e-5); dropout is inference identity",
+    "pooling": "global average over time",
+    "head": "Linear 256->128 -> ReLU -> Linear 128->5 -> Sigmoid",
+    "omittedHeads": [
+      "voice",
+      "technique",
+      "vowel"
+    ]
+  }
+}

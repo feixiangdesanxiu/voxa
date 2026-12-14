@@ -1,0 +1,8 @@
+.tools/
+.e2e-profile-*/
+.e2e-fake-*.wav
+tests/.e2e-profile-*/
+tests/.e2e-fake-*.wav
+tests/screenshots/*.tmp
+__pycache__/
+*.pyc
