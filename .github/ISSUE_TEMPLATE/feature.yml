@@ -1,0 +1,24 @@
+name: Feature request
+description: 建议一个新功能或改进
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你想解决什么问题？
+      description: 先描述使用场景，再写你希望的解决方式。
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 期望的体验
+      description: 可以是流程、界面、指标或练习内容；欢迎附参考项目链接。
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: 与本项目原则相关
+      options:
+        - label: 我希望这个功能在本地运行，不上传用户录音。
+        - label: 我愿意为评分或阈值提供声乐老师/用户验证数据。

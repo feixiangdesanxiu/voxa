@@ -1,6 +1,6 @@
 /* VOXA offline shell. Network-first so local edits are picked up immediately. */
 
-const CACHE_NAME = "voxa-shell-v1";
+const CACHE_NAME = "voxa-shell-v2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -12,8 +12,13 @@ const ASSETS = [
   "./js/charts.js",
   "./js/demo.js",
   "./js/dsp.js",
+  "./js/dsp-voice.js",
   "./js/exercises.js",
   "./js/icons.js",
+  "./js/note-files.js",
+  "./js/practice.js",
+  "./js/practice-scoring.js",
+  "./js/practice-views.js",
   "./js/scoring.js",
   "./js/store.js",
   "./js/views.js",

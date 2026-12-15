@@ -281,6 +281,12 @@ export class TonePlayer {
   constructor() {
     this.ctx = null;
     this.active = new Set();
+    this.clipBuffer = null;
+    this.clipSource = null;
+    this.clipGain = null;
+    this.clipStartedAt = 0;
+    this.clipContextStart = 0;
+    this.clipOnEnded = null;
   }
 
   _ensure() {
@@ -308,6 +314,33 @@ export class TonePlayer {
     this.active.clear();
   }
 
+  stopClip() {
+    this.clipOnEnded = null;
+    if (this.clipSource) {
+      try {
+        this.clipSource.onended = null;
+        this.clipSource.stop();
+      } catch {
+        // The source may already have ended.
+      }
+      try {
+        this.clipSource.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.clipGain) {
+      try {
+        this.clipGain.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    this.clipSource = null;
+    this.clipGain = null;
+    this.clipStartedAt = 0;
+  }
+
   /** Call synchronously inside a click handler so later ticks are allowed. */
   unlock() {
     try {
@@ -325,14 +358,8 @@ export class TonePlayer {
     }
   }
 
-  async _play(freq, { duration, volume, soft = true, harmonics = null }) {
+  _scheduleTone(freq, start, duration, { volume, soft = true, harmonics = null }) {
     const ctx = this._ensure();
-    try {
-      await ctx.resume();
-    } catch {
-      // resume can reject when called outside a gesture; play() will then be silent
-    }
-    const now = ctx.currentTime + 0.02;
     const oscillator = ctx.createOscillator();
     const gain = ctx.createGain();
     if (harmonics) {
@@ -343,15 +370,15 @@ export class TonePlayer {
     } else {
       oscillator.type = soft ? "sine" : "triangle";
     }
-    oscillator.frequency.setValueAtTime(freq, now);
-    gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(volume, now + 0.035);
-    gain.gain.setValueAtTime(volume, now + Math.max(0.06, duration - 0.22));
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    oscillator.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(volume, start + Math.min(0.035, duration * 0.3));
+    gain.gain.setValueAtTime(volume, start + Math.max(0.06, duration - 0.22));
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
     oscillator.connect(gain);
     gain.connect(ctx.destination);
-    oscillator.start(now);
-    oscillator.stop(now + duration + 0.08);
+    oscillator.start(start);
+    oscillator.stop(start + duration + 0.08);
     const item = { oscillator, gain };
     this.active.add(item);
     oscillator.onended = () => {
@@ -362,6 +389,123 @@ export class TonePlayer {
         // ignore
       }
     };
+  }
+
+  async _play(freq, { duration, volume, soft = true, harmonics = null }) {
+    return this.playEvents([{ freq, duration, volume, soft, harmonics }]);
+  }
+
+  async playEvents(events = []) {
+    if (!events.length) return 0;
+    const ctx = this._ensure();
+    try {
+      await ctx.resume();
+    } catch {
+      // resume can reject when called outside a gesture; play() will then be silent
+    }
+    const base = ctx.currentTime + 0.05;
+    let total = 0;
+    for (const event of events) {
+      const start = base + Math.max(0, Number(event.at) || 0);
+      const duration = Math.max(0.05, Number(event.duration) || 0.4);
+      const volume = event.volume ?? 0.12;
+      total = Math.max(total, start - base + duration);
+      const frequencies = Array.isArray(event.freq) ? event.freq : [event.freq];
+      for (const freq of frequencies) {
+        if (!Number.isFinite(freq) || freq <= 0) continue;
+        this._scheduleTone(freq, start, duration, {
+          volume,
+          soft: event.soft !== false,
+          harmonics: event.harmonics ?? null,
+        });
+      }
+    }
+    return total;
+  }
+
+  playSequence(freqs, { noteDuration = 0.55, gap = 0.12, volume = 0.12, harmonics = null } = {}) {
+    const step = noteDuration + gap;
+    return this.playEvents(
+      freqs.map((freq, index) => ({
+        freq,
+        at: index * step,
+        duration: noteDuration,
+        volume,
+        harmonics,
+      }))
+    );
+  }
+
+  playChord(freqs, { duration = 1.1, volume = 0.08, harmonics = null } = {}) {
+    return this.playEvents([{ freq: freqs, duration, volume, harmonics }]);
+  }
+
+  async loadClip(arrayBuffer) {
+    const ctx = this._ensure();
+    try {
+      await ctx.resume();
+    } catch {
+      // decodeAudioData still works on a suspended context
+    }
+    if (!arrayBuffer || !arrayBuffer.byteLength) {
+      throw new Error("音频文件是空的。");
+    }
+    const copy = arrayBuffer.slice(0);
+    const decoded = await ctx.decodeAudioData(copy);
+    this.clipBuffer = decoded;
+    return decoded.duration;
+  }
+
+  hasClip() {
+    return Boolean(this.clipBuffer);
+  }
+
+  clearClip() {
+    this.stopClip();
+    this.clipBuffer = null;
+  }
+
+  playClip({ offset = 0, duration = null, onEnded = null } = {}) {
+    if (!this.clipBuffer) {
+      const error = new Error("还没有载入伴奏音频。");
+      error.code = "NO_CLIP";
+      throw error;
+    }
+    const ctx = this._ensure();
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    this.stopClip();
+    const source = ctx.createBufferSource();
+    source.buffer = this.clipBuffer;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.9;
+    source.connect(gain);
+    gain.connect(ctx.destination);
+    const safeOffset = Math.max(0, Math.min(Number(offset) || 0, Math.max(0, this.clipBuffer.duration - 0.01)));
+    const playDuration =
+      duration === null
+        ? Math.max(0.05, this.clipBuffer.duration - safeOffset)
+        : Math.max(0.05, Math.min(duration, this.clipBuffer.duration - safeOffset));
+    source.start(ctx.currentTime + 0.02, safeOffset, playDuration);
+    this.clipContextStart = ctx.currentTime + 0.02;
+    this.clipStartedAt = performance.now();
+    this.clipSource = source;
+    this.clipGain = gain;
+    this.clipOnEnded = onEnded;
+    source.onended = () => {
+      if (this.clipSource !== source) return;
+      const callback = this.clipOnEnded;
+      this.clipSource = null;
+      this.clipGain = null;
+      this.clipOnEnded = null;
+      this.clipStartedAt = 0;
+      if (typeof callback === "function") callback();
+    };
+    return { duration: playDuration, offset: safeOffset };
+  }
+
+  getClipTime() {
+    if (!this.clipSource || !this.ctx) return 0;
+    return Math.max(0, this.ctx.currentTime - this.clipContextStart);
   }
 
   playReference(freq, duration = 1.6) {

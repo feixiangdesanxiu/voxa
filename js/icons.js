@@ -35,6 +35,7 @@ const PATHS = {
   micOff: `<path d="M4 4l16 16"/><path d="M9 9v2.4a3 3 0 0 0 5.1 2.1M15 11V6a3 3 0 0 0-5.6-1.5"/><path d="M5.4 11.4a6.6 6.6 0 0 0 9.4 5.9M18.6 11.4a6.6 6.6 0 0 1-.8 3.1"/><path d="M12 18v3.2M8.8 21.2h6.4"/>`,
   trophy: `<path d="M7 4h10v4.8a5 5 0 0 1-10 0V4Z"/><path d="M7 6.2H4.3v1.5a3 3 0 0 0 3 3M17 6.2h2.7v1.5a3 3 0 0 1-3 3"/><path d="M12 13.8v3.5M8.4 20.2h7.2M9.2 17.3h5.6"/>`,
   plus: `<path d="M12 5v14M5 12h14"/>`,
+  download: `<path d="M12 3.5v11.2"/><path d="m7.6 10.3 4.4 4.4 4.4-4.4"/><path d="M4.5 19.5h15"/>`,
 };
 
 export function icon(name, size = 20, extraClass = "") {

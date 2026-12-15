@@ -3,6 +3,8 @@
 .e2e-fake-*.wav
 tests/.e2e-profile-*/
 tests/.e2e-fake-*.wav
+tests/.e2e-practice-*
+tests/voxa-sample-*
 tests/screenshots/*.tmp
 __pycache__/
 *.pyc

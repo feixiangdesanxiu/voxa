@@ -26,6 +26,21 @@ import {
 import { buildDemoResult } from "./js/demo.js";
 import { MicRecorder, TonePlayer, readMicPermission } from "./js/audio.js";
 import { clamp, decimateAverage, detectPitch } from "./js/dsp.js";
+import { parseMidi, parseUltraStar } from "./js/note-files.js";
+import {
+  EAR_QUESTION_TYPES,
+  LAB_MODES,
+  PRACTICE_TASKS,
+  buildEarPatternTargets,
+  labMaxDuration,
+  makeDegreeQuestion,
+  makeIntervalQuestion,
+  midiToHz,
+  midiToName,
+  noteIdToMidi,
+  targetNotesForLabMode,
+} from "./js/practice.js";
+import { labView, songView, labRangeView } from "./js/practice-views.js";
 
 const app = document.getElementById("app");
 const modal = document.getElementById("modal");
@@ -61,6 +76,15 @@ const state = {
   leaveGuard: null,
   referenceTimer: null,
   modalConfirm: null,
+  labRoot: readLabRoot(),
+  lab: createLabState(),
+  song: createSongState(),
+  flow: null,
+  take: null,
+  practiceLivePoints: [],
+  songParseToken: 0,
+  songAudioToken: 0,
+  updateSongSegmentTimer: null,
 };
 
 const HISTORY_FILTER_IDS = ["all", ...TASK_ORDER];
@@ -79,6 +103,71 @@ function savePitchTarget(noteId) {
   } catch {
     // Preference persistence is optional.
   }
+}
+
+const LAB_ROOT_KEY = "voxa.labRoot.v1";
+
+function readLabRoot() {
+  try {
+    const value = window.localStorage.getItem(LAB_ROOT_KEY);
+    return NOTE_MAP[value] ? value : NOTE_MAP[readPitchTarget()] ? readPitchTarget() : "C4";
+  } catch {
+    return "C4";
+  }
+}
+
+function saveLabRoot(noteId) {
+  try {
+    window.localStorage.setItem(LAB_ROOT_KEY, noteId);
+  } catch {
+    // Optional preference.
+  }
+}
+
+function newQuizStats() {
+  return { answered: 0, correct: 0, streak: 0, bestStreak: 0 };
+}
+
+function createLabState() {
+  return {
+    tab: "pitch",
+    pitchMode: "scale",
+    earMode: "interval",
+    quiz: null,
+    quizAnswer: null,
+    quizAnswered: false,
+    quizCorrect: null,
+    quizStats: {
+      interval: newQuizStats(),
+      degree: newQuizStats(),
+      singback: newQuizStats(),
+    },
+    earPattern: null,
+    earPatternSeq: 0,
+  };
+}
+
+function createSongState() {
+  return {
+    chart: null,
+    tracks: [],
+    trackIndex: 0,
+    noteFileName: "",
+    audioFileName: "",
+    audioDuration: 0,
+    noteLoading: false,
+    audioLoading: false,
+    importError: null,
+    startSec: 0,
+    durationSec: 60,
+    segment: {
+      targets: [],
+      lines: [],
+      noteCount: 0,
+      lineCount: 0,
+      maxDuration: 0,
+    },
+  };
 }
 
 function sleep(ms) {
@@ -310,9 +399,14 @@ function cleanupFlowInPlace() {
   cancelAnimationFrame(state.raf);
   state.raf = 0;
   state.tones.stop();
+  state.tones.stopClip();
   if (state.referenceTimer) {
     clearTimeout(state.referenceTimer);
     state.referenceTimer = null;
+  }
+  if (state.updateSongSegmentTimer) {
+    clearTimeout(state.updateSongSegmentTimer);
+    state.updateSongSegmentTimer = null;
   }
   state.mic.onChunk = null;
   state.mic.dispose();
@@ -326,7 +420,17 @@ function cleanupFlowInPlace() {
   state.analysis = { ratio: 0.02, label: "正在准备分析…" };
   state.liveBuffer = null;
   state.livePitch = null;
+  state.practiceLivePoints = [];
   state.recordingStart = 0;
+  state.flow = null;
+  if (state.take?.url) {
+    try {
+      URL.revokeObjectURL(state.take.url);
+    } catch {
+      // ignore
+    }
+  }
+  state.take = null;
 }
 
 function cleanupView() {
@@ -345,25 +449,190 @@ function cleanupView() {
 
 function resetTrainingToPrep() {
   cleanupFlowInPlace();
-  renderTrainStage();
+  renderCurrentStage();
   scrollTopNow();
 }
 
 function cancelCurrentFlow() {
-  if (!["preparing", "countdown", "recording"].includes(state.phase)) return;
+  if (!["preparing", "countdown", "recording", "analyzing", "error"].includes(state.phase)) return;
   cleanupFlowInPlace();
-  renderTrainStage();
+  renderCurrentStage();
+  scrollTopNow();
+}
+
+function renderCurrentStage() {
+  if (state.routeKind === "train") renderTrainStage();
+  else if (state.routeKind === "lab") renderLabStage();
+  else if (state.routeKind === "song") renderSongStage();
 }
 
 function retrainTask(taskId) {
-  const id = TASK_MAP[taskId] ? taskId : state.taskId;
-  if (!id) return;
-  const targetHash = `#/train/${id}`;
-  if (location.hash === targetHash && state.routeKind === "train") {
-    resetTrainingToPrep();
-  } else {
-    location.hash = targetHash;
+  if (TASK_MAP[taskId]) {
+    const targetHash = `#/train/${taskId}`;
+    if (location.hash === targetHash && state.routeKind === "train") {
+      resetTrainingToPrep();
+    } else {
+      location.hash = targetHash;
+    }
+    return;
   }
+  if (taskId === "song") {
+    cleanupFlowInPlace();
+    if (state.routeKind === "song") {
+      state.phase = "prep";
+      renderSongStage();
+      scrollTopNow();
+    } else {
+      location.hash = "#/songs";
+    }
+    return;
+  }
+  if (typeof taskId === "string" && taskId.startsWith("lab-")) {
+    cleanupFlowInPlace();
+    state.lab.tab = taskId === "lab-ear" ? "ear" : "pitch";
+    if (taskId === "lab-ear") {
+      state.lab.earMode = "singback";
+      regenerateEarPattern();
+    } else {
+      const mode = taskId.replace("lab-", "");
+      if (LAB_MODES[mode]) state.lab.pitchMode = mode;
+    }
+    if (state.routeKind === "lab") {
+      state.phase = "prep";
+      renderLabStage();
+      scrollTopNow();
+    } else {
+      location.hash = "#/lab";
+    }
+  }
+}
+
+function ensureLabViewState() {
+  if (!state.lab) state.lab = createLabState();
+  if (state.phase !== "prep") return;
+  const lab = state.lab;
+  if (lab.tab !== "ear") return;
+  if (lab.earMode === "singback") {
+    if (!Array.isArray(lab.earPattern) || !lab.earPattern.length) regenerateEarPattern();
+  } else if (!["interval", "degree"].includes(lab.earMode)) {
+    lab.earMode = "interval";
+    newEarQuestion({ play: false });
+  } else if (!lab.quiz || lab.quiz.kind !== lab.earMode) {
+    newEarQuestion({ play: false });
+  }
+}
+
+function regenerateEarPattern() {
+  state.lab.earPattern = buildEarPatternTargets(noteIdToMidi(state.labRoot));
+  state.lab.earPatternSeq = (state.lab.earPatternSeq || 0) + 1;
+}
+
+function newEarQuestion({ play = false } = {}) {
+  const mode = state.lab.earMode;
+  if (!["interval", "degree"].includes(mode)) return;
+  state.lab.quiz = mode === "interval" ? makeIntervalQuestion() : makeDegreeQuestion();
+  state.lab.quizAnswer = null;
+  state.lab.quizAnswered = false;
+  state.lab.quizCorrect = null;
+  if (play) playEarQuestion();
+}
+
+function playEarQuestion() {
+  if (!state.lab || !["interval", "degree"].includes(state.lab.earMode)) return;
+  const mode = state.lab.earMode;
+  if (!state.lab.quiz || state.lab.quiz.kind !== mode) newEarQuestion({ play: false });
+  const quiz = state.lab.quiz;
+  if (!quiz) return;
+  state.tones.stop();
+  state.tones.stopClip();
+  if (quiz.kind === "interval") {
+    state.tones.playSequence(quiz.questionFreqs, {
+      noteDuration: 0.72,
+      gap: 0.12,
+      volume: 0.14,
+      harmonics: [1, 0.22, 0.08],
+    });
+  } else if (quiz.kind === "degree") {
+    const events = quiz.contextMidis.map((midi, index) => ({
+      freq: midiToHz(midi),
+      at: index * 0.19,
+      duration: 0.16,
+      volume: 0.06,
+      harmonics: [1, 0.18, 0.06],
+    }));
+    events.push({
+      freq: midiToHz(quiz.questionMidi),
+      at: 1.72,
+      duration: 0.86,
+      volume: 0.16,
+      harmonics: [1, 0.22, 0.08],
+    });
+    state.tones.playEvents(events);
+  }
+}
+
+function playEarPattern() {
+  if (!state.lab) return;
+  if (!Array.isArray(state.lab.earPattern) || !state.lab.earPattern.length) regenerateEarPattern();
+  const pattern = state.lab.earPattern;
+  state.tones.stop();
+  state.tones.stopClip();
+  state.tones.playSequence(
+    pattern.map((note) => midiToHz(note.midi)),
+    {
+      noteDuration: 0.58,
+      gap: 0.2,
+      volume: 0.14,
+      harmonics: [1, 0.22, 0.08],
+    }
+  );
+}
+
+function handleEarAnswer(answerValue) {
+  if (!state.lab || state.lab.quizAnswered) return;
+  const quiz = state.lab.quiz;
+  if (!quiz) return;
+  const selected = String(answerValue);
+  const correct =
+    quiz.kind === "degree" ? Number(selected) === quiz.degree : selected === String(quiz.answer);
+  state.lab.quizAnswer = selected;
+  state.lab.quizAnswered = true;
+  state.lab.quizCorrect = correct;
+  const stats = state.lab.quizStats?.[state.lab.earMode] || newQuizStats();
+  stats.answered += 1;
+  if (correct) {
+    stats.correct += 1;
+    stats.streak += 1;
+    stats.bestStreak = Math.max(stats.bestStreak, stats.streak);
+  } else {
+    stats.streak = 0;
+  }
+  if (!state.lab.quizStats) state.lab.quizStats = {};
+  state.lab.quizStats[state.lab.earMode] = stats;
+  renderLabStage();
+}
+
+function playLabPreview() {
+  if (state.routeKind !== "lab" || state.phase !== "prep" || state.lab.tab === "ear") return;
+  const mode = state.lab.pitchMode;
+  if (mode === "range") return;
+  const notes = targetNotesForLabMode(mode, noteIdToMidi(state.labRoot), {});
+  if (!notes.length) return;
+  state.tones.stop();
+  state.tones.stopClip();
+  if (mode === "vibrato") {
+    state.tones.playReference(notes[0].hz, 1.6);
+    return;
+  }
+  state.tones.playSequence(
+    notes.map((note) => note.hz),
+    {
+      noteDuration: 0.58,
+      gap: 0.16,
+      volume: 0.12,
+      harmonics: [1, 0.22, 0.08],
+    }
+  );
 }
 
 function playReferenceTone(noteId) {
@@ -401,6 +670,429 @@ function stopReferenceTone() {
       button.removeAttribute("aria-busy");
     }
   }
+}
+
+/* ------------------------------------------------------------- take / export */
+
+function writeAscii(view, offset, text) {
+  for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+}
+
+function encodeWavBlob(samples, sampleRate) {
+  const bytesPerSample = 2;
+  const dataBytes = samples.length * bytesPerSample;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+  const rate = Math.round(sampleRate);
+  writeAscii(view, 0, "RIFF");
+  view.setUint32(4, 36 + dataBytes, true);
+  writeAscii(view, 8, "WAVE");
+  writeAscii(view, 12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true);
+  view.setUint32(28, rate * bytesPerSample, true);
+  view.setUint16(32, bytesPerSample, true);
+  view.setUint16(34, 16, true);
+  writeAscii(view, 36, "data");
+  view.setUint32(40, dataBytes, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const value = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, value < 0 ? value * 0x8000 : value * 0x7fff, true);
+    offset += 2;
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+function makeTake(recording, meta = {}) {
+  if (!recording || !recording.samples || !recording.samples.length) return null;
+  if (state.take?.url) {
+    try {
+      URL.revokeObjectURL(state.take.url);
+    } catch {
+      // ignore
+    }
+  }
+  const blob = encodeWavBlob(recording.samples, recording.sampleRate);
+  const url = URL.createObjectURL(blob);
+  state.take = {
+    url,
+    fileName: meta.fileName || "voxa-take.wav",
+    label: meta.label || "本次录音",
+    durationSec: recording.duration || recording.samples.length / recording.sampleRate,
+  };
+  return state.take;
+}
+
+function downloadBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function csvCell(value) {
+  return `"${String(value ?? "").replaceAll('"', '""')}"`;
+}
+
+function downloadCurrentJson() {
+  if (!state.result) return;
+  const payload = {
+    app: "VOXA 1.1",
+    exportedAt: new Date().toISOString(),
+    taskId: state.result.taskId || state.taskId || "unknown",
+    result: state.result,
+  };
+  downloadBlob(
+    new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
+    `voxa-${state.result.taskId || "report"}-${Date.now()}.json`
+  );
+  showToast("报告 JSON 已导出", "success");
+}
+
+function downloadCurrentNotesCsv() {
+  const result = state.result;
+  const notes = result?.notes;
+  if (!Array.isArray(notes) || !notes.length) {
+    showToast("这次结果没有逐音明细", "warning");
+    return;
+  }
+  const header = [
+    "index",
+    "start_sec",
+    "end_sec",
+    "target_midi",
+    "target_name",
+    "text",
+    "line_index",
+    "line_text",
+    "median_cents",
+    "spread_cents",
+    "in_tune",
+    "hit",
+    "accuracy",
+    "stability",
+    "coverage",
+    "score",
+  ];
+  const rows = notes.map((note) =>
+    [
+      note.index,
+      Number(note.start).toFixed(3),
+      Number(note.end).toFixed(3),
+      note.midi,
+      midiToName(note.midi),
+      note.text || "",
+      note.lineIndex,
+      note.lineText || "",
+      Number.isFinite(note.cents) ? note.cents : "",
+      Number.isFinite(note.spreadCents) ? note.spreadCents : "",
+      note.inTune ?? "",
+      note.hit ? 1 : 0,
+      note.accuracy ?? "",
+      note.stability ?? "",
+      note.coverage ?? "",
+      note.score ?? "",
+    ]
+      .map(csvCell)
+      .join(",")
+  );
+  const csv = `\ufeff${header.join(",")}\n${rows.join("\n")}`;
+  downloadBlob(
+    new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    `voxa-${result.taskId || "sequence"}-notes-${Date.now()}.csv`
+  );
+  showToast("逐音 CSV 已导出", "success");
+}
+
+function downloadCurrentTraceCsv() {
+  const chart = state.result?.chart;
+  if (!chart) {
+    showToast("这次结果没有轨迹数据", "warning");
+    return;
+  }
+  const xs = chart.kind === "roll" ? chart.points?.x : chart.x;
+  const ys = chart.kind === "roll" ? chart.points?.y : chart.y;
+  if (!Array.isArray(xs) || !xs.length || !Array.isArray(ys) || !ys.length) {
+    showToast("这次结果没有可导出的轨迹", "warning");
+    return;
+  }
+  const unit = chart.kind === "roll" ? "midi" : chart.unit || "";
+  const rows = xs.map((x, index) => `${Number(x).toFixed(3)},${Number(ys[index]).toFixed(3)},${csvCell(unit)}`);
+  const csv = `\ufefftime_sec,value,unit\n${rows.join("\n")}`;
+  downloadBlob(
+    new Blob([csv], { type: "text/csv;charset=utf-8" }),
+    `voxa-${state.result?.taskId || "trace"}-trace-${Date.now()}.csv`
+  );
+  showToast("音高轨迹 CSV 已导出", "success");
+}
+
+/* ---------------------------------------------------------- song file import */
+
+function decodeSongText(buffer) {
+  const bytes = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength));
+  if (bytes.length === 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder("utf-16le").decode(buffer);
+  }
+  if (bytes.length === 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder("utf-16be").decode(buffer);
+  }
+  let text = new TextDecoder("utf-8").decode(buffer);
+  if (text.includes("\uFFFD")) {
+    try {
+      const gbk = new TextDecoder("gb18030").decode(buffer);
+      if (gbk && !gbk.includes("\uFFFD")) text = gbk;
+    } catch {
+      // GBK is optional; UTF-8 remains the best fallback.
+    }
+  }
+  return text;
+}
+
+function selectedSongTrack() {
+  const song = state.song;
+  if (!song?.chart?.tracks?.length) return null;
+  if (!Number.isInteger(song.trackIndex) || !song.chart.tracks[song.trackIndex]) {
+    song.trackIndex = 0;
+  }
+  return song.chart.tracks[song.trackIndex];
+}
+
+function chartEndSec() {
+  const track = selectedSongTrack();
+  if (!track?.notes?.length) return 0;
+  return track.notes.reduce((max, note) => Math.max(max, note.end), 0);
+}
+
+function rebuildSongSegment() {
+  const song = state.song;
+  const fallback = {
+    targets: [],
+    lines: [],
+    noteCount: 0,
+    lineCount: 0,
+    maxDuration: 0,
+  };
+  const track = selectedSongTrack();
+  if (!track) {
+    song.segment = fallback;
+    return fallback;
+  }
+  const startSec = Math.max(0, Number(song.startSec) || 0);
+  const durationSec = song.durationSec === 30 ? 30 : 60;
+  const windowEnd = startSec + durationSec;
+  const lineTextByIndex = new Map();
+  for (const line of track.lines || []) lineTextByIndex.set(line.index, line.text);
+  const selected = [];
+  for (const note of track.notes || []) {
+    if (!note || note.end <= startSec || note.start >= windowEnd) continue;
+    const shiftedStart = Math.max(0, note.start - startSec);
+    const shiftedEnd = Math.min(durationSec, note.end - startSec);
+    if (shiftedEnd - shiftedStart < 0.04) continue;
+    selected.push({ ...note, shiftedStart, shiftedEnd });
+  }
+  selected.sort((a, b) => a.shiftedStart - b.shiftedStart || a.midi - b.midi);
+  const groups = new Map();
+  for (const note of selected) {
+    const originalIndex = Number.isInteger(note.lineIndex) ? note.lineIndex : 0;
+    if (!groups.has(originalIndex)) {
+      groups.set(originalIndex, {
+        text: lineTextByIndex.get(originalIndex) || "",
+        notes: [],
+      });
+    }
+    groups.get(originalIndex).notes.push(note);
+  }
+  const orderedGroups = [...groups.entries()]
+    .map(([originalIndex, group]) => ({
+      originalIndex,
+      text: group.text,
+      notes: group.notes.sort((a, b) => a.shiftedStart - b.shiftedStart || a.midi - b.midi),
+    }))
+    .sort((a, b) => a.notes[0].shiftedStart - b.notes[0].shiftedStart);
+  const targets = [];
+  const lines = [];
+  orderedGroups.forEach((group, newIndex) => {
+    const fallbackText =
+      group.notes.map((note) => note.text || "").join("").trim() || `第 ${newIndex + 1} 句`;
+    const lineText = group.text || fallbackText;
+    group.notes.forEach((note) => {
+      targets.push({
+        start: Number(note.shiftedStart.toFixed(3)),
+        end: Number(note.shiftedEnd.toFixed(3)),
+        midi: Math.round(note.midi),
+        text: note.text || "",
+        lineIndex: newIndex,
+        lineText,
+      });
+    });
+    lines.push({
+      index: newIndex,
+      text: lineText,
+      start: Number(group.notes[0].shiftedStart.toFixed(3)),
+      end: Number(group.notes[group.notes.length - 1].shiftedEnd.toFixed(3)),
+      noteCount: group.notes.length,
+    });
+  });
+  targets.sort((a, b) => a.start - b.start || a.midi - b.midi);
+  const lastEnd = targets.reduce((max, note) => Math.max(max, note.end), 0);
+  const audioRemain = song.audioDuration ? Math.max(0, song.audioDuration - startSec) : null;
+  let maxDuration = targets.length ? Math.min(durationSec, Math.max(1, lastEnd + 1.0)) : 0;
+  if (audioRemain !== null) maxDuration = Math.min(maxDuration, audioRemain);
+  song.segment = {
+    targets,
+    lines,
+    noteCount: targets.length,
+    lineCount: lines.length,
+    maxDuration: Math.max(0, Number(maxDuration.toFixed(3))),
+    startSec,
+    durationSec,
+  };
+  return song.segment;
+}
+
+function chooseBestSongTrack(chart) {
+  if (!chart?.tracks?.length) return 0;
+  let bestIndex = 0;
+  let bestCount = -1;
+  chart.tracks.forEach((track, index) => {
+    if (track.noteCount > bestCount) {
+      bestCount = track.noteCount;
+      bestIndex = index;
+    }
+  });
+  return bestIndex;
+}
+
+async function handleSongNotesFile(file) {
+  if (!file || state.routeKind !== "song" || state.phase !== "prep") return;
+  const token = ++state.songParseToken;
+  state.song.noteLoading = true;
+  state.song.importError = null;
+  renderSongStage();
+  try {
+    const buffer = await file.arrayBuffer();
+    if (token !== state.songParseToken) return;
+    const name = file.name || "notes";
+    const lower = name.toLowerCase();
+    let chart;
+    if (lower.endsWith(".mid") || lower.endsWith(".midi") || file.type === "audio/midi") {
+      chart = parseMidi(buffer, name);
+    } else {
+      chart = parseUltraStar(decodeSongText(buffer), name);
+    }
+    if (!chart.tracks || !chart.tracks.length) {
+      throw new Error("这份文件里没有可用的演唱音符。");
+    }
+    if (token !== state.songParseToken) return;
+    state.song.chart = chart;
+    state.song.tracks = chart.tracks;
+    state.song.trackIndex = chooseBestSongTrack(chart);
+    state.song.noteFileName = file.name || "";
+    state.song.startSec = 0;
+    state.song.noteLoading = false;
+    state.song.importError = null;
+    const segment = rebuildSongSegment();
+    if (state.routeKind === "song") renderSongStage();
+    showToast(`已读取 ${segment.noteCount} 个目标音 · ${segment.lineCount} 句`, "success");
+  } catch (error) {
+    if (token !== state.songParseToken) return;
+    state.song.noteLoading = false;
+    state.song.importError = error?.message || "这份音符文件无法解析。";
+    if (state.routeKind === "song") renderSongStage();
+    showToast("音符文件没有读成功", "warning");
+  }
+}
+
+async function handleSongAudioFile(file) {
+  if (!file || state.routeKind !== "song" || state.phase !== "prep") return;
+  const token = ++state.songAudioToken;
+  state.song.audioLoading = true;
+  state.song.importError = null;
+  state.song.audioFileName = file.name || "";
+  state.song.audioDuration = 0;
+  state.tones.stop();
+  state.tones.clearClip();
+  renderSongStage();
+  try {
+    const buffer = await file.arrayBuffer();
+    if (token !== state.songAudioToken) return;
+    const duration = await state.tones.loadClip(buffer);
+    if (token !== state.songAudioToken) return;
+    state.song.audioDuration = Number(duration) || 0;
+    state.song.audioLoading = false;
+    state.song.importError = null;
+    rebuildSongSegment();
+    if (state.routeKind === "song") renderSongStage();
+    showToast(`伴奏已载入 · ${Math.round(state.song.audioDuration)} 秒`, "success");
+  } catch (error) {
+    if (token !== state.songAudioToken) return;
+    state.song.audioLoading = false;
+    state.song.audioDuration = 0;
+    state.song.importError =
+      "这段音频无法解码。请换一个标准 mp3 / wav / m4a / ogg 文件，并确认它能正常播放。";
+    state.tones.clearClip();
+    if (state.routeKind === "song") renderSongStage();
+    showToast("伴奏音频没有读成功", "warning");
+  }
+}
+
+function handleSongTrackChange(value) {
+  const index = Number(value);
+  if (!Number.isInteger(index) || !state.song.tracks[index]) return;
+  state.song.trackIndex = index;
+  state.tones.stopClip();
+  rebuildSongSegment();
+  renderSongStage();
+}
+
+function handleSongOffsetChange(value) {
+  const song = state.song;
+  let next = Number(value);
+  if (!Number.isFinite(next)) next = 0;
+  next = Math.max(0, next);
+  const limit = Math.max(chartEndSec(), song.audioDuration || 0);
+  if (limit > 0) next = Math.min(next, Math.max(0, limit - 1));
+  song.startSec = Number(next.toFixed(2));
+  state.tones.stopClip();
+  rebuildSongSegment();
+  renderSongStage();
+}
+
+function handleSongDurationChange(value) {
+  const duration = Number(value) === 30 ? 30 : 60;
+  state.song.durationSec = duration;
+  state.tones.stopClip();
+  rebuildSongSegment();
+  renderSongStage();
+}
+
+function previewSongAudio() {
+  if (state.routeKind !== "song" || state.phase !== "prep") return;
+  if (!state.song.audioDuration || !state.tones.hasClip()) {
+    showToast("还没有载入伴奏音频", "warning");
+    return;
+  }
+  const offset = Math.max(0, state.song.startSec);
+  if (offset >= state.song.audioDuration - 0.1) {
+    showToast("片段起点已经超过伴奏末尾", "warning");
+    return;
+  }
+  const duration = Math.min(8, Math.max(0, state.song.audioDuration - offset));
+  state.tones.stop();
+  state.tones.playClip({ offset, duration });
+  showToast("正在试听当前片段的开头 8 秒", "info");
+}
+
+function stopSongPreview() {
+  state.tones.stopClip();
 }
 
 function micErrorCopy(error) {
@@ -580,6 +1272,10 @@ async function stopRecording(reason = "manual") {
     renderTrainStage();
     return;
   }
+  makeTake(recording, {
+    label: `${task.name} · 本次录音`,
+    fileName: `voxa-${task.id}-${Date.now()}.wav`,
+  });
   renderTrainStage();
 
   try {
@@ -606,6 +1302,7 @@ async function stopRecording(reason = "manual") {
       demo: false,
       savedAt: state.resultSavedAt,
       back: { action: "retrain", taskId: task.id, label: "返回练习准备" },
+      take: state.take,
     });
     setActiveNav("home");
     if (saved) showToast("已保存到声音档案", "success");
@@ -820,6 +1517,719 @@ function handleLiveChunk(chunk) {
   needle.style.left = `${clamp(50 + clamp(cents, -100, 100) / 2, 0, 100).toFixed(1)}%`;
 }
 
+/* --------------------------------------------------------- practice lab / song */
+
+function startCurrentFlow() {
+  if (state.routeKind === "train") return startRecordingFlow();
+  if (state.routeKind === "lab") return startLabFlow();
+  if (state.routeKind === "song") return startSongFlow();
+  return undefined;
+}
+
+function stopCurrentFlow(reason = "manual") {
+  if (state.routeKind === "train") return stopRecording(reason);
+  if (state.routeKind === "lab") return stopLabFlow(reason);
+  if (state.routeKind === "song") return stopSongFlow(reason);
+  return undefined;
+}
+
+function flowForLab(mode) {
+  if (mode === "ear") {
+    if (!Array.isArray(state.lab.earPattern) || !state.lab.earPattern.length) {
+      regenerateEarPattern();
+    }
+    const targets = state.lab.earPattern;
+    return {
+      kind: "lab",
+      mode,
+      taskId: "lab-ear",
+      targets,
+      maxDuration: labMaxDuration("ear", targets),
+      label: "旋律模唱",
+    };
+  }
+  const targets = mode === "range" ? [] : targetNotesForLabMode(mode, noteIdToMidi(state.labRoot), {});
+  const task = PRACTICE_TASKS[LAB_MODES[mode]?.taskId] || PRACTICE_TASKS["lab-scale"];
+  return {
+    kind: "lab",
+    mode,
+    taskId: task.id,
+    targets,
+    maxDuration: labMaxDuration(mode, targets),
+    label: task.name,
+  };
+}
+
+function songMetaForFlow() {
+  const song = state.song;
+  const chart = song.chart;
+  const track = selectedSongTrack();
+  return {
+    title: chart?.title || song.noteFileName || "未命名歌曲",
+    artist: chart?.artist || "",
+    source: chart?.source || "",
+    fileName: song.noteFileName || "",
+    trackName: track?.name || "",
+    segmentStartSec: song.startSec,
+    durationSec: song.durationSec,
+    audioFileName: song.audioFileName || "",
+  };
+}
+
+async function runPracticeCountdown(token, renderStage) {
+  state.phase = "countdown";
+  state.countdown = 3;
+  renderStage();
+  for (let count = 3; count >= 1; count--) {
+    if (token !== state.flowToken) return false;
+    state.countdown = count;
+    const number = document.getElementById("countdown-number");
+    if (number) number.textContent = String(count);
+    state.tones.tick(count === 1);
+    await sleep(1000);
+    if (token !== state.flowToken) return false;
+  }
+  return true;
+}
+
+async function startLabFlow() {
+  if (state.routeKind !== "lab" || state.phase !== "prep") return;
+  const tab = state.lab.tab === "ear" ? "ear" : "pitch";
+  if (tab === "ear" && state.lab.earMode !== "singback") return;
+  const mode = tab === "ear" ? "ear" : state.lab.pitchMode;
+  if (tab !== "ear" && !LAB_MODES[mode]) return;
+  const flow = flowForLab(mode);
+  state.flow = flow;
+  const token = ++state.flowToken;
+  state.error = null;
+  state.result = null;
+  state.demo = false;
+  state.resultSavedAt = null;
+  state.tones.unlock();
+  state.tones.stop();
+  state.tones.stopClip();
+  setLeaveGuard(true);
+  state.phase = "preparing";
+  renderLabStage();
+
+  try {
+    await state.mic.ensureReady();
+  } catch (error) {
+    if (token !== state.flowToken) {
+      state.mic.dispose();
+      return;
+    }
+    state.mic.dispose();
+    state.error = micErrorCopy(error);
+    if (error?.code === "PERMISSION_DENIED") state.permission = "denied";
+    state.phase = "error";
+    setLeaveGuard(false);
+    renderLabStage();
+    return;
+  }
+  if (token !== state.flowToken) {
+    state.mic.dispose();
+    return;
+  }
+  state.permission = "granted";
+  const ready = await runPracticeCountdown(token, renderLabStage);
+  if (!ready) return;
+  state.phase = "recording";
+  state.recordingStart = performance.now();
+  state.liveBuffer = null;
+  state.livePitch = null;
+  state.practiceLivePoints = [];
+  state.mic.onChunk = handlePracticeLiveChunk;
+  state.mic.start();
+  renderLabStage();
+}
+
+async function startSongFlow() {
+  if (state.routeKind !== "song" || state.phase !== "prep") return;
+  if (state.song.noteLoading || state.song.audioLoading) {
+    showToast("文件还在读取中，请稍等", "warning");
+    return;
+  }
+  const segment = state.song.segment;
+  if (!segment?.targets?.length || segment.maxDuration <= 0.2) {
+    showToast("这个片段里没有可跟唱的目标音", "warning");
+    return;
+  }
+  if (state.song.audioDuration && state.song.startSec >= state.song.audioDuration - 0.1) {
+    showToast("片段起点已经超过伴奏末尾", "warning");
+    return;
+  }
+  const flow = {
+    kind: "song",
+    mode: "song",
+    taskId: "song",
+    targets: segment.targets,
+    lines: segment.lines,
+    maxDuration: segment.maxDuration,
+    label: state.song.chart?.title || state.song.noteFileName || "歌曲跟练",
+    startSec: state.song.startSec,
+    audio: state.song.audioDuration > 0,
+    songMeta: songMetaForFlow(),
+  };
+  state.flow = flow;
+  const token = ++state.flowToken;
+  state.error = null;
+  state.result = null;
+  state.demo = false;
+  state.resultSavedAt = null;
+  state.tones.unlock();
+  state.tones.stop();
+  state.tones.stopClip();
+  setLeaveGuard(true);
+  state.phase = "preparing";
+  renderSongStage();
+
+  try {
+    await state.mic.ensureReady();
+  } catch (error) {
+    if (token !== state.flowToken) {
+      state.mic.dispose();
+      return;
+    }
+    state.mic.dispose();
+    state.error = micErrorCopy(error);
+    if (error?.code === "PERMISSION_DENIED") state.permission = "denied";
+    state.phase = "error";
+    setLeaveGuard(false);
+    renderSongStage();
+    return;
+  }
+  if (token !== state.flowToken) {
+    state.mic.dispose();
+    return;
+  }
+  state.permission = "granted";
+  const ready = await runPracticeCountdown(token, renderSongStage);
+  if (!ready) return;
+  state.phase = "recording";
+  state.recordingStart = performance.now();
+  state.liveBuffer = null;
+  state.livePitch = null;
+  state.practiceLivePoints = [];
+  state.mic.onChunk = handlePracticeLiveChunk;
+  state.mic.start();
+  if (flow.audio) {
+    try {
+      state.tones.playClip({
+        offset: flow.startSec || 0,
+        duration: flow.maxDuration,
+      });
+    } catch {
+      showToast("伴奏暂时无法播放，本次先按音符轨道清唱", "warning");
+    }
+  }
+  renderSongStage();
+}
+
+async function finishPracticeRecording(recording, flow, token, kind) {
+  if (token !== state.flowToken) return;
+  if (recording.samples.length < recording.sampleRate * 0.25) {
+    state.phase = "error";
+    state.error = {
+      code: "NO_AUDIO",
+      title: "录音太短了",
+      message: "还没有录到足够的有效声音，请再完整做一次练习。",
+      tips: ["看到“录音中”后立刻开始发声", "保持至少 1 秒再结束", "检查麦克风权限与输入设备"],
+    };
+    setLeaveGuard(false);
+    if (kind === "song") renderSongStage();
+    else renderLabStage();
+    return;
+  }
+  const isSong = kind === "song";
+  const task = PRACTICE_TASKS[flow.taskId] || PRACTICE_TASKS.song;
+  makeTake(recording, {
+    label: isSong ? `${flow.label} · 跟唱录音` : `${task?.name || "练习"} · 本次录音`,
+    fileName: `voxa-${flow.taskId || "practice"}-${Date.now()}.wav`,
+  });
+  state.result = null;
+  state.demo = false;
+  state.error = null;
+  state.analysis = { ratio: 0.03, label: "录音完成，正在准备分析…" };
+  state.phase = "analyzing";
+  if (isSong) renderSongStage();
+  else renderLabStage();
+
+  const onProgress = (progress) => {
+    if (token !== state.flowToken || state.phase !== "analyzing") return;
+    state.analysis = { ratio: progress.ratio, label: progress.label };
+    updateAnalysisProgress(progress);
+  };
+  try {
+    let result;
+    if (kind === "song") {
+      result = await analyzePracticeRecording(
+        {
+          kind: "sequence",
+          purpose: "song",
+          taskId: "song",
+          notes: flow.targets,
+          songMeta: flow.songMeta,
+          options: { octaveEquivalent: true, includeVoiceQuality: true, hopSec: 0.02 },
+        },
+        recording,
+        onProgress
+      );
+    } else if (flow.mode === "vibrato") {
+      const target = flow.targets[0];
+      result = await analyzePracticeRecording(
+        {
+          kind: "vibrato",
+          taskId: "lab-vibrato",
+          targetMidi: target.midi,
+          start: target.start + 0.3,
+          end: Math.max(target.start + 1.5, target.end - 0.15),
+          options: { includeVoiceQuality: true },
+        },
+        recording,
+        onProgress
+      );
+    } else if (flow.mode === "range") {
+      result = await analyzePracticeRecording(
+        {
+          kind: "range",
+          taskId: "lab-range",
+        },
+        recording,
+        onProgress
+      );
+      result.taskId = "lab-range";
+    } else {
+      result = await analyzePracticeRecording(
+        {
+          kind: "sequence",
+          purpose: "lab",
+          taskId: flow.taskId,
+          notes: flow.targets,
+          options: { octaveEquivalent: true, includeVoiceQuality: false },
+        },
+        recording,
+        onProgress
+      );
+    }
+    if (token !== state.flowToken || state.phase !== "analyzing") return;
+    state.phase = "result";
+    state.result = result;
+    state.demo = false;
+    state.error = null;
+    state.resultSavedAt = null;
+    setLeaveGuard(false);
+    if (kind === "song") renderSongStage();
+    else renderLabStage();
+  } catch (error) {
+    if (token !== state.flowToken || error?.code === "CANCELLED") return;
+    state.phase = "error";
+    state.error = analysisErrorCopy(error);
+    setLeaveGuard(false);
+    if (kind === "song") renderSongStage();
+    else renderLabStage();
+  }
+}
+
+async function stopLabFlow(reason = "manual") {
+  if (state.phase !== "recording" || !state.flow) return;
+  const token = state.flowToken;
+  const flow = state.flow;
+  cancelAnimationFrame(state.raf);
+  state.raf = 0;
+  state.mic.onChunk = null;
+  const recording = state.mic.stop();
+  state.mic.dispose();
+  state.tones.stop();
+  state.tones.stopClip();
+  await finishPracticeRecording(recording, flow, token, "lab");
+}
+
+async function stopSongFlow(reason = "manual") {
+  if (state.phase !== "recording" || !state.flow) return;
+  const token = state.flowToken;
+  const flow = state.flow;
+  cancelAnimationFrame(state.raf);
+  state.raf = 0;
+  state.mic.onChunk = null;
+  const recording = state.mic.stop();
+  state.mic.dispose();
+  state.tones.stop();
+  state.tones.stopClip();
+  await finishPracticeRecording(recording, flow, token, "song");
+}
+
+function analyzePracticeRecording(payload, recording, onProgress) {
+  return new Promise((resolve, reject) => {
+    let worker;
+    try {
+      worker = getWorker();
+    } catch (error) {
+      reject(error);
+      return;
+    }
+    const id = ++state.analysisSeq;
+    state.pending.set(id, { resolve, reject, onProgress });
+    try {
+      worker.postMessage(
+        {
+          type: "analyze-practice",
+          id,
+          samples: recording.samples,
+          sampleRate: recording.sampleRate,
+          ...payload,
+        },
+        [recording.samples.buffer]
+      );
+      state.liveBuffer = null;
+      state.livePitch = null;
+    } catch (error) {
+      state.pending.delete(id);
+      reject(error);
+    }
+  });
+}
+
+function renderLabStage() {
+  if (state.routeKind !== "lab") return;
+  if (state.phase === "result" && state.result) {
+    setActiveNav("lab");
+    if (state.result.kind === "range") {
+      view.innerHTML = labRangeView(state.result, { take: state.take });
+      document.title = "音域滑梯 · VOXA";
+      scrollTopNow();
+    } else {
+      const task = PRACTICE_TASKS[state.result.taskId] || PRACTICE_TASKS["lab-scale"];
+      showReport(state.result, task, {
+        demo: false,
+        savedAt: null,
+        back: { action: "retrain", taskId: state.result.taskId, label: "返回练习准备" },
+        take: state.take,
+      });
+    }
+    return;
+  }
+  ensureLabViewState();
+  view.innerHTML = labView(state);
+  setActiveNav("lab");
+  document.title = "进阶练习 · VOXA";
+  if (state.phase === "recording") setupPracticeVisuals();
+}
+
+function renderSongStage() {
+  if (state.routeKind !== "song") return;
+  if (state.phase === "result" && state.result) {
+    setActiveNav("songs");
+    showReport(state.result, PRACTICE_TASKS.song, {
+      demo: false,
+      savedAt: null,
+      back: { action: "retrain", taskId: "song", label: "返回练习准备" },
+      take: state.take,
+    });
+    return;
+  }
+  view.innerHTML = songView(state);
+  setActiveNav("songs");
+  document.title = "歌曲跟练 · VOXA";
+  if (state.phase === "recording") setupPracticeVisuals();
+}
+
+function handlePracticeLiveChunk(chunk) {
+  if (state.phase !== "recording" || !state.flow) return;
+  const sampleRate = state.mic.sampleRate;
+  const factor = Math.max(1, Math.round(sampleRate / 12000));
+  const down = decimateAverage(chunk, factor);
+  const previous = state.liveBuffer || new Float32Array(0);
+  const merged = new Float32Array(previous.length + down.length);
+  merged.set(previous);
+  merged.set(down, previous.length);
+  state.liveBuffer = merged.length > 1024 ? merged.slice(merged.length - 1024) : merged;
+  if (state.liveBuffer.length < 640) return;
+  const pitch = detectPitch(state.liveBuffer, sampleRate / factor);
+  state.livePitch = pitch || null;
+  if (!pitch) return;
+  const t = Math.max(0, (performance.now() - state.recordingStart) / 1000);
+  state.practiceLivePoints.push({ t, hz: pitch.hz });
+  if (state.practiceLivePoints.length > 1600) {
+    state.practiceLivePoints.splice(0, state.practiceLivePoints.length - 1600);
+  }
+}
+
+function activeTargetNote(elapsed) {
+  const targets = state.flow?.targets || [];
+  for (const note of targets) {
+    if (elapsed >= note.start && elapsed <= note.end) return note;
+  }
+  return null;
+}
+
+function upcomingTargetNote(elapsed, horizon = 1.15) {
+  const targets = state.flow?.targets || [];
+  let best = null;
+  for (const note of targets) {
+    if (note.start > elapsed && note.start - elapsed <= horizon) {
+      if (!best || note.start < best.start) best = note;
+    }
+  }
+  return best;
+}
+
+function activeLineFor(elapsed, lines = []) {
+  for (const line of lines) {
+    if (elapsed >= line.start && elapsed <= line.end) return line;
+    if (line.start > elapsed) return line;
+  }
+  return null;
+}
+
+function targetCaption(note) {
+  if (!note) return "";
+  const name = midiToName(note.midi);
+  return note.text ? `${name} · ${note.text}` : name;
+}
+
+function updatePracticeRecordingDom(elapsed) {
+  const flow = state.flow;
+  if (!flow) return;
+  const time = document.getElementById("practice-time");
+  if (time) time.textContent = elapsed.toFixed(1);
+  const maxDuration = Math.max(0.1, Number(flow.maxDuration) || 6);
+  const fill = document.getElementById("practice-progress-fill");
+  if (fill) fill.style.width = `${Math.min(100, (elapsed / maxDuration) * 100).toFixed(1)}%`;
+  const left = document.getElementById("practice-progress-left");
+  if (left) left.textContent = `${elapsed.toFixed(1)} / ${maxDuration.toFixed(1)} 秒`;
+
+  const isRange = flow.mode === "range";
+  const active = activeTargetNote(elapsed);
+  const upcoming = active ? null : upcomingTargetNote(elapsed);
+  const targetEl = document.getElementById("practice-current-target");
+  if (targetEl) {
+    if (isRange) targetEl.textContent = "低音 → 高音";
+    else if (active) targetEl.textContent = targetCaption(active);
+    else if (upcoming) targetEl.textContent = `准备 · ${targetCaption(upcoming)}`;
+    else targetEl.textContent = "—";
+  }
+
+  const liveNoteEl = document.getElementById("practice-live-note");
+  const liveCentsEl = document.getElementById("practice-live-cents");
+  const pitch = state.livePitch;
+  if (!pitch) {
+    if (liveNoteEl) liveNoteEl.textContent = "—";
+    if (liveCentsEl) liveCentsEl.textContent = "等待发声";
+  } else {
+    if (liveNoteEl) liveNoteEl.textContent = nearestNoteName(pitch.hz);
+    if (liveCentsEl) {
+      if (isRange) {
+        liveCentsEl.textContent = `${pitch.hz.toFixed(0)} Hz`;
+      } else if (active) {
+        const cents = 1200 * Math.log2(pitch.hz / midiToHz(active.midi));
+        liveCentsEl.textContent =
+          Math.abs(cents) < 2 ? "正好" : `${cents > 0 ? "+" : "−"}${Math.round(Math.abs(cents))} 音分`;
+      } else {
+        liveCentsEl.textContent = `${pitch.hz.toFixed(0)} Hz`;
+      }
+    }
+  }
+
+  const lineEl = document.getElementById("practice-current-line");
+  if (lineEl) {
+    const line = activeLineFor(elapsed, flow.lines || []);
+    if (!line) {
+      if (lineEl.textContent !== "间奏 / 等待下一句…") lineEl.textContent = "间奏 / 等待下一句…";
+    } else {
+      const prefix = line.start > elapsed ? "下一句：" : "";
+      const text = `${prefix}${line.text || "未命名乐句"}`;
+      if (lineEl.textContent !== text) lineEl.textContent = text;
+    }
+  }
+}
+
+function practiceAccentRgb(flow) {
+  const task = PRACTICE_TASKS[flow?.taskId] || PRACTICE_TASKS.song;
+  return task.accentRgb || "255, 158, 122";
+}
+
+function drawPracticeLane(canvas, context, elapsed) {
+  const flow = state.flow;
+  if (!flow) return;
+  const box = canvas.getBoundingClientRect();
+  if (box.width < 4 || box.height < 4) return;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const width = Math.max(1, Math.floor(box.width * dpr));
+  const height = Math.max(1, Math.floor(box.height * dpr));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const w = box.width;
+  const h = box.height;
+  const rgb = practiceAccentRgb(flow);
+  const isRange = flow.mode === "range";
+  const margin = { left: 34, right: 8, top: 9, bottom: 9 };
+  const plotW = Math.max(1, w - margin.left - margin.right);
+  const plotH = Math.max(1, h - margin.top - margin.bottom);
+  context.clearRect(0, 0, w, h);
+
+  const targets = flow.targets || [];
+  const points = state.practiceLivePoints || [];
+  const yValues = [];
+  for (const note of targets) yValues.push(note.midi);
+  if (isRange) {
+    for (const point of points) yValues.push(69 + 12 * Math.log2(point.hz / 440));
+  }
+  if (state.livePitch) {
+    yValues.push(69 + 12 * Math.log2(state.livePitch.hz / 440));
+  }
+  let yMin;
+  let yMax;
+  if (yValues.length) {
+    yMin = Math.floor(Math.min(...yValues) - 1.2);
+    yMax = Math.ceil(Math.max(...yValues) + 1.2);
+  } else {
+    yMin = 57;
+    yMax = 69;
+  }
+  if (yMax - yMin < 10) {
+    const mid = (yMax + yMin) / 2;
+    yMin = Math.floor(mid - 5);
+    yMax = Math.ceil(mid + 5);
+  }
+  const spanY = Math.max(1, yMax - yMin);
+  const xMin = isRange ? 0 : elapsed - 0.85;
+  const xMax = isRange ? Math.max(1, Number(flow.maxDuration) || 1) : elapsed + 4.2;
+  const spanX = Math.max(0.1, xMax - xMin);
+  const px = (value) => margin.left + ((value - xMin) / spanX) * plotW;
+  const py = (midi) => margin.top + ((yMax - midi) / spanY) * plotH;
+
+  context.save();
+  context.beginPath();
+  context.rect(margin.left, margin.top, plotW, plotH);
+  context.clip();
+
+  for (let midi = Math.ceil(yMin); midi <= Math.floor(yMax); midi++) {
+    const y = py(midi);
+    const isC = ((midi % 12) + 12) % 12 === 0;
+    context.strokeStyle = isC ? "rgba(255,255,255,0.11)" : "rgba(255,255,255,0.035)";
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(margin.left, y);
+    context.lineTo(w - margin.right, y);
+    context.stroke();
+  }
+
+  for (const note of targets) {
+    if (note.end < xMin || note.start > xMax) continue;
+    const x1 = px(Math.max(xMin, note.start));
+    const x2 = px(Math.min(xMax, note.end));
+    const blockW = Math.max(2, x2 - x1);
+    const y = py(note.midi);
+    const blockH = Math.max(5, Math.abs(py(note.midi - 0.35) - py(note.midi + 0.35)));
+    const isActive = elapsed >= note.start && elapsed <= note.end;
+    const isPast = elapsed > note.end;
+    const alpha = isActive ? 0.62 : isPast ? 0.16 : 0.34;
+    context.fillStyle = `rgba(${rgb}, ${alpha})`;
+    context.fillRect(x1, y - blockH / 2, blockW, blockH);
+    if (isActive) {
+      context.strokeStyle = `rgba(${rgb}, 0.95)`;
+      context.lineWidth = 1;
+      context.strokeRect(x1 + 0.5, y - blockH / 2 + 0.5, Math.max(1, blockW - 1), blockH - 1);
+    }
+  }
+
+  if (points.length) {
+    context.strokeStyle = isRange ? `rgba(${rgb}, 0.95)` : "rgba(244, 251, 255, 0.9)";
+    context.lineWidth = 2;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.shadowColor = `rgba(${rgb}, 0.5)`;
+    context.shadowBlur = 8;
+    let segmentOpen = false;
+    let previousTime = -Infinity;
+    for (const point of points) {
+      if (point.t < xMin - 0.2 || point.t > xMax + 0.2) continue;
+      const midi = 69 + 12 * Math.log2(point.hz / 440);
+      const x = px(point.t);
+      const y = py(midi);
+      if (!segmentOpen || point.t - previousTime > 0.24) {
+        context.beginPath();
+        context.moveTo(x, y);
+        segmentOpen = true;
+      } else {
+        context.lineTo(x, y);
+      }
+      previousTime = point.t;
+    }
+    if (segmentOpen) context.stroke();
+    context.shadowBlur = 0;
+  }
+
+  const playheadX = px(elapsed);
+  if (playheadX >= margin.left && playheadX <= w - margin.right) {
+    context.strokeStyle = "rgba(255,255,255,0.18)";
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(playheadX, margin.top);
+    context.lineTo(playheadX, margin.top + plotH);
+    context.stroke();
+  }
+
+  context.restore();
+
+  context.save();
+  context.font = "10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  context.textAlign = "right";
+  context.textBaseline = "middle";
+  for (let midi = Math.ceil(yMin); midi <= Math.floor(yMax); midi++) {
+    const isC = ((midi % 12) + 12) % 12 === 0;
+    if (!isC) continue;
+    const y = py(midi);
+    if (y < margin.top || y > margin.top + plotH) continue;
+    context.fillStyle = "rgba(223, 235, 244, 0.42)";
+    context.fillText(midiToName(midi), margin.left - 6, y);
+  }
+  context.restore();
+
+  const pitch = state.livePitch;
+  if (pitch) {
+    const pointTime = (performance.now() - state.recordingStart) / 1000;
+    const x = px(pointTime);
+    const midi = 69 + 12 * Math.log2(pitch.hz / 440);
+    const y = py(midi);
+    const active = activeTargetNote(elapsed);
+    const cents = active ? 1200 * Math.log2(pitch.hz / midiToHz(active.midi)) : null;
+    const onPitch = active && Math.abs(cents) <= 50;
+    context.save();
+    context.beginPath();
+    context.arc(x, y, 4.5, 0, Math.PI * 2);
+    context.fillStyle = onPitch ? "#7fdc99" : `rgb(${rgb})`;
+    context.shadowColor = onPitch ? "rgba(127,220,153,0.75)" : `rgba(${rgb}, 0.75)`;
+    context.shadowBlur = 10;
+    context.fill();
+    context.restore();
+  }
+}
+
+function setupPracticeVisuals() {
+  const canvas = document.getElementById("practice-canvas");
+  if (!canvas) return;
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  cancelAnimationFrame(state.raf);
+  const token = state.flowToken;
+  state.raf = requestAnimationFrame(function frame() {
+    if (token !== state.flowToken || state.phase !== "recording") return;
+    const elapsed = Math.max(0, (performance.now() - state.recordingStart) / 1000);
+    updatePracticeRecordingDom(elapsed);
+    drawPracticeLane(canvas, context, elapsed);
+    if (elapsed >= (state.flow?.maxDuration || 6)) {
+      stopCurrentFlow("auto");
+      return;
+    }
+    state.raf = requestAnimationFrame(frame);
+  });
+}
+
 /* ------------------------------------------------------------------- worker */
 
 function getWorker() {
@@ -916,6 +2326,8 @@ function parseRoute() {
   if (!parts.length || parts[0] === "home") return { kind: "home" };
   if (parts[0] === "history") return { kind: "history" };
   if (parts[0] === "model") return { kind: "model" };
+  if (parts[0] === "lab") return { kind: "lab" };
+  if (parts[0] === "songs") return { kind: "song" };
   if (parts[0] === "train" && parts[1] && TASK_MAP[parts[1]]) {
     return { kind: "train", taskId: parts[1] };
   }
@@ -949,6 +2361,16 @@ function renderRoute({ preserveScroll = false } = {}) {
     renderTrainStage();
     setActiveNav("home");
     document.title = `${TASK_MAP[route.taskId].name} · VOXA`;
+  } else if (route.kind === "lab") {
+    state.taskId = null;
+    state.phase = "prep";
+    state.error = null;
+    renderLabStage();
+  } else if (route.kind === "song") {
+    state.taskId = null;
+    state.phase = "prep";
+    state.error = null;
+    renderSongStage();
   } else if (route.kind === "report") {
     const session = getSession(route.id);
     if (session) {
@@ -990,10 +2412,10 @@ function handleAction(element, event) {
       openDemo(element.dataset.task);
       break;
     case "start-recording":
-      startRecordingFlow();
+      startCurrentFlow();
       break;
     case "stop-recording":
-      stopRecording("manual");
+      stopCurrentFlow("manual");
       break;
     case "cancel-flow":
       cancelCurrentFlow();
@@ -1006,6 +2428,81 @@ function handleAction(element, event) {
       break;
     case "reference-tone":
       playReferenceTone(element.dataset.note);
+      break;
+    case "lab-tab": {
+      const tab = element.dataset.tab === "ear" ? "ear" : "pitch";
+      if (state.routeKind === "lab" && state.phase === "prep") {
+        state.lab.tab = tab;
+        state.tones.stop();
+        renderLabStage();
+      }
+      break;
+    }
+    case "lab-mode": {
+      const mode = element.dataset.mode;
+      if (state.routeKind === "lab" && state.phase === "prep" && LAB_MODES[mode]) {
+        state.lab.pitchMode = mode;
+        state.tones.stop();
+        renderLabStage();
+      }
+      break;
+    }
+    case "lab-preview":
+      playLabPreview();
+      break;
+    case "ear-mode": {
+      const mode = element.dataset.mode;
+      if (state.routeKind === "lab" && state.phase === "prep" && EAR_QUESTION_TYPES[mode]) {
+        state.lab.earMode = mode;
+        state.tones.stop();
+        if (mode === "singback") {
+          if (!Array.isArray(state.lab.earPattern) || !state.lab.earPattern.length) regenerateEarPattern();
+        } else {
+          newEarQuestion({ play: false });
+        }
+        renderLabStage();
+      }
+      break;
+    }
+    case "ear-question-play": {
+      if (!state.lab.quiz || state.lab.quiz.kind !== state.lab.earMode) {
+        newEarQuestion({ play: false });
+        renderLabStage();
+      }
+      playEarQuestion();
+      break;
+    }
+    case "ear-question-next": {
+      newEarQuestion({ play: false });
+      renderLabStage();
+      playEarQuestion();
+      break;
+    }
+    case "ear-answer":
+      handleEarAnswer(element.dataset.answer);
+      break;
+    case "ear-pattern-new":
+      regenerateEarPattern();
+      state.tones.stop();
+      renderLabStage();
+      break;
+    case "ear-pattern-play":
+      playEarPattern();
+      break;
+    case "song-preview":
+      previewSongAudio();
+      break;
+    case "song-stop-preview":
+      stopSongPreview();
+      break;
+    case "export-json":
+      downloadCurrentJson();
+      break;
+    case "export-csv":
+      downloadCurrentNotesCsv();
+      break;
+    case "export-trace":
+      downloadCurrentTraceCsv();
       break;
     case "history-filter":
       if (HISTORY_FILTER_IDS.includes(element.dataset.filter)) {
@@ -1068,17 +2565,58 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("change", (event) => {
-  const select = event.target.closest('select[data-change="pitch-note"]');
-  if (!select) return;
-  const noteId = select.value;
-  if (!NOTE_MAP[noteId]) return;
-  state.pitchTarget = noteId;
-  savePitchTarget(noteId);
-  stopReferenceTone();
-  const orbTarget = view?.querySelector(".prep-stage .studio-orb .orb-core strong");
-  if (orbTarget) orbTarget.textContent = NOTE_MAP[noteId].name;
-  const button = view?.querySelector('[data-action="reference-tone"]');
-  if (button) button.dataset.note = noteId;
+  const control = event.target.closest?.("[data-change]");
+  if (!control) return;
+  const change = control.dataset.change;
+  if (change === "pitch-note") {
+    if (!(control instanceof HTMLSelectElement)) return;
+    const noteId = control.value;
+    if (!NOTE_MAP[noteId]) return;
+    state.pitchTarget = noteId;
+    savePitchTarget(noteId);
+    stopReferenceTone();
+    const orbTarget = view?.querySelector(".prep-stage .studio-orb .orb-core strong");
+    if (orbTarget) orbTarget.textContent = NOTE_MAP[noteId].name;
+    const button = view?.querySelector('[data-action="reference-tone"]');
+    if (button) button.dataset.note = noteId;
+    return;
+  }
+  if (change === "lab-root") {
+    if (state.routeKind !== "lab" || state.phase !== "prep") return;
+    const noteId = control.value;
+    if (!NOTE_MAP[noteId]) return;
+    state.labRoot = noteId;
+    saveLabRoot(noteId);
+    state.tones.stop();
+    renderLabStage();
+    return;
+  }
+  if (change === "song-notes") {
+    if (!(control instanceof HTMLInputElement)) return;
+    const file = control.files?.[0];
+    if (file) handleSongNotesFile(file);
+    return;
+  }
+  if (change === "song-audio") {
+    if (!(control instanceof HTMLInputElement)) return;
+    const file = control.files?.[0];
+    if (file) handleSongAudioFile(file);
+    return;
+  }
+  if (change === "song-track") {
+    if (state.routeKind !== "song" || state.phase !== "prep") return;
+    handleSongTrackChange(control.value);
+    return;
+  }
+  if (change === "song-offset") {
+    if (state.routeKind !== "song" || state.phase !== "prep") return;
+    handleSongOffsetChange(control.value);
+    return;
+  }
+  if (change === "song-duration") {
+    if (state.routeKind !== "song" || state.phase !== "prep") return;
+    handleSongDurationChange(control.value);
+  }
 });
 
 window.addEventListener("hashchange", () => {

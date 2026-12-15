@@ -1,0 +1,39 @@
+name: Bug report
+description: 报告一个可复现的问题
+labels:
+  - bug
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么？
+      description: 尽量写清楚页面、操作步骤和实际结果。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 …
+        2. 点击 …
+        3. 看到 …
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: 浏览器与系统
+      placeholder: "例如：Chrome 131 / Windows 11"
+  - type: textarea
+    id: logs
+    attributes:
+      label: 控制台 / 截图
+      description: 请勿粘贴自己的录音、密码或个人信息。
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我确认这不是医学或喉科问题，本仓库不提供医疗诊断。
+          required: true

@@ -1,8 +1,10 @@
 # VOXA · 流行声乐教练
 
 一款在本机运行的流行声乐训练软件。它把 **气息与支撑、共鸣与咬字、声带与闭合、
-音调** 四项基础训练做成可录音、可评分、可复盘的练习循环，并用一个在歌声数据上
-训练过的专用声学模型来读取声音，再给出新手能立刻执行的下一条建议。
+音调** 四项基础训练做成可录音、可评分、可复盘的练习循环，并在此基础上加入
+**音阶 / 琶音 / 颤音 / 音域滑梯、音程与级数听辨、旋律模唱** 和 **歌曲跟练**。
+它用一个在歌声数据上训练过的专用声学模型来读取声音，再给出新手能立刻执行的
+下一条建议。
 
 ![VOXA 首页](docs/screenshots/home.png)
 
@@ -10,6 +12,9 @@
 
 **GitHub 仓库：** <https://github.com/feixiangdesanxiu/voxa>  
 **在线体验（GitHub Pages）：** <https://feixiangdesanxiu.github.io/voxa/>
+
+> **v1.1 新增：** 进阶音高实验室、练耳、本地歌曲跟练（UltraStar / MIDI + 可选伴奏）、
+> 逐句报告、声学细项、专家校准工具包、MIT 代码许可与 CI。
 
 ## 一分钟上手
 
@@ -45,11 +50,19 @@ python serve.py --no-browser
 | **声音档案** | **模型说明** |
 | ![声音档案](docs/screenshots/history.png) | ![模型说明](docs/screenshots/model.png) |
 
+进阶练习与歌曲跟练：
+
+| 音高实验室 | 练耳 |
+| --- | --- |
+| ![音高实验室](docs/screenshots/lab.png) | ![练耳](docs/screenshots/ear.png) |
+| **歌曲跟练** | **逐句报告** |
+| ![歌曲跟练](docs/screenshots/song.png) | ![歌曲报告](docs/screenshots/song-report.png) |
+
 手机端为响应式布局，并附带可安装的 PWA 清单与离线缓存：
 
 ![手机端](docs/screenshots/mobile.png)
 
-> 截图中的历史记录为演示用示例数据。
+> 截图中的历史记录与歌曲素材为演示/测试用示例数据。
 
 ## 四项训练
 
@@ -64,8 +77,60 @@ python serve.py --no-browser
 的问题，以及“下一遍这样练”的三步计划。所有问题都会附上“为什么这样判断”的
 证据，而不是只给一个结论。
 
+刚结束的练习报告还可回放/下载本次 WAV，并导出完整报告 JSON 与音高轨迹 CSV；
+这些文件只在当前页面会话里保留，离开或刷新后不会自动保存。
+
 > 咬字反馈评估的是字头、字腹、字尾的声学表现，不核对歌词的具体字词内容。
 > 评分是教学方向提示，不是医学诊断或专业嗓音评估。
+
+## 进阶练习
+
+### 音高实验室
+
+从首页或侧栏进入“进阶练习”：
+
+- **五声音阶**：Do–Re–Mi–Sol–La–高 Do，先试听再跟唱；
+- **琶音跳唱**：Do–Mi–Sol–高 Do–Sol–Mi–Do，练大跳的落点；
+- **长音与颤音**：稳定长音 + 本机估算的颤音速率、幅度与规律性；
+- **音域滑梯**：一次近似音域测量，只取稳定发声的 5%–95% 音高。它是当天状态下的
+  近似值，不是“高音能力”评分。
+
+每个模式都有实时音高轨道、当前目标、录音回听、WAV 下载、逐音 CSV、轨迹 CSV 和
+报告 JSON 导出。音阶/琶音/颤音的目标旋律可先试听；倒计时 3 秒后开始录音。
+
+### 练耳
+
+- **音程辨别**：听两音，选大二度、大三度、纯五度或八度等；
+- **音阶级数**：先听 C 大调音阶，再判断目标音是第几级；
+- **旋律模唱**：随机生成 4 个五声音阶音，听完再唱回来，系统按音高命中给反馈。
+
+### 歌曲跟练
+
+在“歌曲跟练”页导入：
+
+1. **音符文件（必需）**：UltraStar `.txt` 或标准 MIDI `.mid` / `.midi`；
+2. **伴奏音频（可选）**：mp3 / wav / m4a / ogg。
+
+音符文件决定目标旋律、逐句结构；音频只负责伴奏和时间对齐。选择片段起点与
+30/60 秒分析时长，戴耳机跟唱。录音时画面会显示目标音高轨道与实时音高，
+结束后得到：
+
+- 逐音命中率、平均音分偏差、音高起伏和整段 HNR；
+- 逐句音准列表，按句显示命中音符与中位偏差；
+- Vibrato 的音色/支撑/闭合相关观察与问题排序；
+- 本次录音回听、WAV、逐音 CSV、轨迹 CSV 和完整 JSON 导出。
+
+**边界：** 不会从任意音频自动提取旋律，必须提供音符文件；也不会托管、下载或
+提供曲库。当前一次最多分析 60 秒，长歌请用“片段起点”切换片段。跟唱得分以
+音高和逐句完成度为主，音色与声音状态单独观察。没有谱面时可以用
+[UltraSinger](https://github.com/rakuri255/UltraSinger) 等工具生成，或让音序器导出 MIDI。
+
+### 声学细项
+
+除原有指标外，报告现在会显示 LPC 估算的 **F1/F2 共振峰**、周期级
+**Jitter / Shimmer**、以及 **CPPS 类似值**。它们是本机估算，不参与主评分，
+也不是医学或 Praat 级别的嗓音测量。相关实现、测试与限制说明在
+`js/dsp-voice.js` 和 `tests/dsp-voice.test.mjs`。
 
 ## 专用声学模型
 
@@ -113,6 +178,11 @@ VOXA 使用开源预训练模型 **[Vibrato v2.2](https://huggingface.co/Vibrato
 - 原始 PCM 由 AudioWorklet 收集，交给模块 Worker 做 DSP 与 Vibrato 推理。
 - 模型权重只从同源本地文件加载；应用没有后端 API，没有分析脚本，没有外部字体。
 - 练习记录只写入 `localStorage`，最多保存最近 30 次。清除站点数据或换浏览器会丢失。
+- 进阶练习和歌曲跟练的音频/音符文件只在本机内存中读取；导入的伴奏在内存里解码，
+  不会上传。只有你主动点击“下载 WAV / 导出报告”时，浏览器才会保存文件。
+- 当前“歌曲跟练”和“进阶练习”的结果只保留在本次页面会话里，刷新或离开后会清除；
+  它们不会自动写入“声音档案”。四项核心训练才写入最多 30 条本地历史。
+- 练耳与歌曲练习不会设置账号、分析追踪或云端存储。
 - `sw.js` 提供离线壳缓存。首次在线访问后，即使断网也能继续打开已加载的界面。
   若浏览器支持，还可从浏览器菜单“安装 VOXA”为独立窗口应用。
 
@@ -148,8 +218,13 @@ voxa/
 ├─ js/
 │  ├─ exercises.js          四项训练、口令、音符选项、等级文案
 │  ├─ dsp.js                YIN、FFT、包络、HNR 估算、重采样、波形工具
+│  ├─ dsp-voice.js          LPC 共振峰、周期扰动、CPPS 补充指标
 │  ├─ analysis.js           每项训练的声学特征提取与错误处理
 │  ├─ scoring.js            分数、子分数、问题风险与教练计划
+│  ├─ note-files.js         UltraStar .txt 与标准 MIDI 解析
+│  ├─ practice.js           音阶/琶音/颤音/音域/模唱分析与题库
+│  ├─ practice-scoring.js   进阶练习与歌曲跟练的教练评分
+│  ├─ practice-views.js     进阶练习/歌曲跟练的页面模板
 │  ├─ vibrato.js            Vibrato 音色头的浏览器端前向推理
 │  ├─ analysis-worker.js    模块 Worker：DSP + Vibrato + 评分
 │  ├─ audio.js              麦克风采集、AudioWorklet、试听音/倒计时提示音
@@ -167,36 +242,55 @@ voxa/
 │  └─ make_icons.py         生成 PWA 图标
 ├─ tests/
 │  ├─ run-tests.mjs         DSP、评分、模型对齐等单元/集成测试
+│  ├─ note-files.test.mjs   UltraStar/MIDI 解析测试
+│  ├─ dsp-voice.test.mjs    扩展声学指标测试
+│  ├─ practice.test.mjs     进阶练习/歌曲跟练分析与评分测试
 │  ├─ e2e-browser.mjs       可选：真实 Chrome 虚拟麦克风端到端测试
+│  ├─ e2e-practice.mjs      可选：进阶练习/歌曲跟练浏览器测试
 │  ├─ synth.js              测试用合成音与“嘶”音
 │  └─ fixtures/             Vibrato JS/PyTorch 对齐夹具
 ├─ third_party/vibrato-v2/  上游代码、模型卡、checkpoint、Apache-2.0 文本
 ├─ manifest.webmanifest     PWA 清单
 ├─ sw.js                    离线壳缓存
+├─ LICENSE                  MIT（VOXA 代码）
+├─ CONTRIBUTING.md          贡献与本机测试说明
+├─ CHANGELOG.md             版本变更记录
+├─ .github/                  CI、issue 与 PR 模板
+├─ tools/calibration/       盲评流程、模板与统计脚本
 ├─ serve.py / start.*       本地启动器
-└─ docs/                    中文模型卡与界面截图
+└─ docs/                    中文模型卡、音高后端评估与界面截图
 ```
 
 ## 开发与测试
 
 ```bash
-npm test                 # 或 node tests/run-tests.mjs
-npm run test:e2e         # 可选：需要 Chrome，以及启动浏览器进程所需的系统权限
+npm test                 # 四组 Node 测试：核心、解析器、扩展声学、进阶/歌曲
+npm run test:e2e         # 可选：核心四项训练的 Chrome 端到端
+npm run test:e2e:practice # 可选：进阶练习、歌曲跟练与移动端检查
 npm run export:model     # 重新导出 models/vibrato-v2_2-quality.*
 ```
 
 当前验证结果：
 
-- **14/14** 单元/集成测试通过，覆盖 YIN 音高、重采样、呼吸包络、闭合的
-  clean/噪声对比、音节峰、评分与示例报告。
+- **44/44** Node 测试通过：核心 DSP/评分 14 项、UltraStar/MIDI 解析 13 项、
+  扩展声学指标 9 项、进阶/歌曲分析 8 项。
 - JavaScript 推理与 PyTorch 参考（原始 `vibrato-v2_2.pt` + 上游 `model.py`）在固定
   片段上的最大输出差约为 **1.3e-5**。
-- 浏览器端到端测试真实走通：虚拟麦克风 → 授权 → 3 秒倒计时 → AudioWorklet →
-  Worker → Vibrato → 报告 →“已保存到声音档案”；也验证了示例报告、历史筛选、
-  清空确认、再练一次、手机布局和断网后的 Service Worker 离线壳，并确认控制台无报错。
+- 核心浏览器端到端测试走通：虚拟麦克风 → 授权 → 倒计时 → AudioWorklet →
+  Worker → Vibrato → 报告 → 保存到声音档案，并验证示例报告、历史筛选、清空确认、
+  再练一次、手机布局与断网后的 Service Worker 离线壳。
+- 新增浏览器测试走通：进阶音阶、音域、长音/颤音、练耳答题和歌曲跟练
+  （UltraStar + 本地音频）；确认歌曲报告使用 Vibrato、报告含逐句与录音回放面板，
+  并检查移动端无横向溢出。
 
 测试环境为 Windows、Chrome、Python 3.12、Node 24；Chrome 端到端脚本需要以足以
 启动浏览器子进程的权限运行。
+
+尚未完成、需要真实外部条件的验证：
+
+- 还没有招募真实的声乐老师完成盲评；[tools/calibration/](tools/calibration/README.md) 已提供流程、评分模板与
+  ICC/Spearman/MAE 统计脚本，但不能替代真实专家数据。
+- 音高底层仍以 YIN 为主；CREPE/SwiftF0 等神经后端的离线对比尚未完成。
 
 ## 已知限制
 
@@ -204,12 +298,22 @@ npm run export:model     # 重新导出 models/vibrato-v2_2-quality.*
   未经训练的初学者声音没有经过标注验证。
 - 音色指数是相对参考，不是绝对声压、音准或医学结论；麦克风频响与距离会带来差异。
 - 气息训练不使用 Vibrato；“嘶”音只根据包络、时长与后段保持评估。
-- 不识别歌词、不判断演唱情感，也不提供录音棚级混音或修音。
+- 不识别歌词、不判断演唱情感，也不提供录音棚级混音或修音；歌曲跟练的“咬字”
+  仍只来自音高/包络，不是歌词发音识别。
+- 歌曲跟练必须提供 UltraStar/MIDI 音符文件，不能从任意音频自动提取旋律；
+  每次最多分析 60 秒，长歌分段练。
+- 进阶练习/歌曲跟练结果只保留在当前页面，暂不写入声音档案；核心四项训练会保存。
+- 音高追踪仍以 YIN 为主。CREPE/SwiftF0 等神经后端的收益评估尚未完成，当前基准与
+  评估方案见 [docs/PITCH_BACKENDS.md](docs/PITCH_BACKENDS.md)；当前实现优先保证
+  浏览器离线、轻量和实时。
+- 还没有真实声乐老师完成盲评校准；[tools/calibration/](tools/calibration/README.md) 是待执行流程与统计工具，
+  不是已验证的专家结论。
 - 评分规则为启发式教学反馈，不是听觉测试金标准。持续沙哑、疼痛或明显不适时请
   停止训练并咨询专业人士。
 
 ## 许可与参考
 
+- **VOXA 代码**：MIT，见 [LICENSE](LICENSE)。
 - **Vibrato v2.2**：Apache-2.0，<https://huggingface.co/Vibrato-ai/vibrato-v2>。
 - **VocalSet**：CC BY 4.0，Wilkins et al., ISMIR 2018，
   <https://zenodo.org/records/1492453>。

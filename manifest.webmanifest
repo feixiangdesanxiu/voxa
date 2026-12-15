@@ -1,7 +1,7 @@
 {
   "name": "VOXA 流行声乐教练",
   "short_name": "VOXA",
-  "description": "本机运行的流行声乐训练软件：气息与支撑、共鸣与咬字、声带与闭合、音调训练，附 Vibrato 声学模型评分与指导。",
+  "description": "本机运行的流行声乐训练软件：四项基础训练、音高实验室、练耳与歌曲跟练，附 Vibrato 声学模型评分与指导。",
   "lang": "zh-CN",
   "dir": "ltr",
   "start_url": "./index.html",
@@ -11,6 +11,18 @@
   "background_color": "#070c11",
   "theme_color": "#070c11",
   "categories": ["music", "education", "health"],
+  "shortcuts": [
+    {
+      "name": "进阶练习",
+      "short_name": "进阶",
+      "url": "./index.html#/lab"
+    },
+    {
+      "name": "歌曲跟练",
+      "short_name": "歌曲",
+      "url": "./index.html#/songs"
+    }
+  ],
   "icons": [
     {
       "src": "./assets/icon-192.png",

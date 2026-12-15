@@ -28,6 +28,8 @@ import {
 
 const NAV_ITEMS = [
   { nav: "home", href: "#/home", label: "训练台", icon: "home" },
+  { nav: "lab", href: "#/lab", label: "进阶练习", icon: "target" },
+  { nav: "songs", href: "#/songs", label: "歌曲跟练", icon: "music" },
   { nav: "history", href: "#/history", label: "声音档案", icon: "history" },
   { nav: "model", href: "#/model", label: "模型说明", icon: "cpu" },
 ];
@@ -100,7 +102,7 @@ export function shellHtml() {
         </div>
       </div>
       <div class="sidebar-foot">
-        <span>VoxCoach 1.0</span>
+        <span>VoxCoach 1.1</span>
         <span class="foot-dot"></span>
         <span>Powered by Vibrato</span>
       </div>
@@ -122,7 +124,7 @@ export function shellHtml() {
   `;
 }
 
-function pageFooter() {
+export function pageFooter() {
   return `<footer class="page-footer">
     <span>VOXA · 你的流行声乐练习室</span>
     <span class="footer-sep"></span>
@@ -264,6 +266,36 @@ export function homeView(data) {
       </div>
     </section>
 
+    <section class="section-block advanced-entry">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">GO FURTHER</span>
+          <h2>进阶练习</h2>
+        </div>
+        <p class="section-description">当四项基础训练已经熟悉，把音阶、听辨和整首歌接进来。</p>
+      </div>
+      <div class="advanced-grid">
+        <a class="advanced-card advanced-lab card" href="#/lab">
+          <span class="advanced-icon">${icon("target", 24)}</span>
+          <span class="advanced-copy">
+            <small>PITCH LAB · EAR TRAINING</small>
+            <strong>音高实验室与练耳</strong>
+            <p>五声音阶、琶音、长音颤音、音域滑梯，还有音程与级数听辨。</p>
+          </span>
+          <span class="advanced-go">${icon("arrowRight", 18)}</span>
+        </a>
+        <a class="advanced-card advanced-songs card" href="#/songs">
+          <span class="advanced-icon">${icon("music", 24)}</span>
+          <span class="advanced-copy">
+            <small>BRING YOUR OWN MUSIC</small>
+            <strong>歌曲跟练</strong>
+            <p>导入自己的音频和 UltraStar/MIDI 音符文件，逐句看音准，再叠加声音状态。</p>
+          </span>
+          <span class="advanced-go">${icon("arrowRight", 18)}</span>
+        </a>
+      </div>
+    </section>
+
     <section class="home-lower">
       <article class="recent-card card">
         <div class="card-heading">
@@ -321,7 +353,7 @@ export function homeView(data) {
   </div>`;
 }
 
-function micStatusChip(permission) {
+export function micStatusChip(permission) {
   const copy = PERMISSION_COPY[permission] || PERMISSION_COPY.unknown;
   return `<span class="status-chip ${copy.className}"><span class="status-dot"></span>${copy.label}</span>`;
 }
@@ -666,7 +698,7 @@ export function trainView(task, state) {
   </div>`;
 }
 
-function backControl(back) {
+export function backControl(back) {
   if (!back) {
     return `<a class="back-link" href="#/home">${icon("arrowLeft", 16)} 训练台</a>`;
   }
@@ -698,7 +730,9 @@ export function reportView(result, task, options = {}) {
   if (savedAt) {
     metaChips.push(`<span class="meta-chip">${icon("history", 14)} ${formatDateTime(savedAt)}</span>`);
   }
-  metaChips.push(`<span class="meta-chip">${icon("cpu", 14)} Vibrato v2.2</span>`);
+  metaChips.push(
+    `<span class="meta-chip">${icon("cpu", 14)} ${result.vibrato?.used ? "Vibrato v2.2" : "VoxCoach DSP"}</span>`
+  );
 
   return `<div class="page report-page" style="--accent:${task.accent};--accent-rgb:${task.accentRgb}">
     <div class="report-topbar">
@@ -734,6 +768,11 @@ export function reportView(result, task, options = {}) {
           ${strengths.slice(0, 2).map((strength) => `<span class="summary-tag">${escapeHtml(strength)}</span>`).join("")}
           <span class="summary-tag is-focus">${icon("target", 14)} 本轮重点：${escapeHtml(result.focus)}</span>
         </div>
+        ${
+          result.summaryDetail
+            ? `<p class="summary-detail">${icon("info", 14)} ${escapeHtml(result.summaryDetail)}</p>`
+            : ""
+        }
         <div class="subscore-row">
           ${result.subscores
             .map(
@@ -751,6 +790,8 @@ export function reportView(result, task, options = {}) {
       </div>
     </article>
 
+    ${options.take ? takePanelHtml(options.take, result) : ""}
+
     <section class="metric-grid" aria-label="本次关键指标">
       ${result.metrics
         .map(
@@ -762,6 +803,17 @@ export function reportView(result, task, options = {}) {
         )
         .join("")}
     </section>
+
+    ${
+      result.kind === "song" && Array.isArray(result.lines) && result.lines.length
+        ? songLineSectionHtml(result)
+        : ""
+    }
+    ${
+      result.kind === "sequence" && Array.isArray(result.notes) && result.notes.length
+        ? sequenceNoteSectionHtml(result)
+        : ""
+    }
 
     <div class="report-grid">
       <div class="report-col-main">
@@ -861,6 +913,20 @@ export function reportView(result, task, options = {}) {
           }
           <a class="text-link" href="#/model">这个模型看到了什么 ${icon("arrowRight", 14)}</a>
         </section>
+        ${
+          result.advanced
+            ? `<section class="acoustic-card card">
+                <div class="card-heading">
+                  <div>
+                    <span class="eyebrow">ACOUSTIC DETAILS</span>
+                    <h3>声学细项</h3>
+                  </div>
+                  <span class="mini-label">补充观察</span>
+                </div>
+                ${advancedRowsHtml(result.advanced)}
+              </section>`
+            : ""
+        }
       </div>
     </div>
 
@@ -870,6 +936,138 @@ export function reportView(result, task, options = {}) {
     </div>
     ${pageFooter()}
   </div>`;
+}
+
+function midiNoteName(midi) {
+  const names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+  const value = Math.round(Number(midi));
+  if (!Number.isFinite(value)) return "—";
+  return `${names[((value % 12) + 12) % 12]}${Math.floor(value / 12) - 1}`;
+}
+
+export function advancedRowsHtml(advanced) {
+  if (!advanced) return "";
+  const rows = [];
+  if (advanced.formants?.f1 || advanced.formants?.f2) {
+    rows.push([
+      "共振峰 F1 / F2",
+      `${advanced.formants.f1 ? `${Math.round(advanced.formants.f1)} Hz` : "—"} / ${
+        advanced.formants.f2 ? `${Math.round(advanced.formants.f2)} Hz` : "—"
+      }`,
+    ]);
+  }
+  if (Number.isFinite(advanced.perturbation?.jitterPercent)) {
+    rows.push(["周期扰动 Jitter", `${advanced.perturbation.jitterPercent.toFixed(2)}%`]);
+  }
+  if (Number.isFinite(advanced.perturbation?.shimmerPercent)) {
+    rows.push(["振幅扰动 Shimmer", `${advanced.perturbation.shimmerPercent.toFixed(2)}%`]);
+  }
+  if (Number.isFinite(advanced.cppsDb)) {
+    rows.push(["倒谱突出度 CPPS", `${advanced.cppsDb.toFixed(1)} dB`]);
+  }
+  if (!rows.length) return `<p class="field-hint">这一遍没有足够稳定的嗓音来计算细项。</p>`;
+  return `<div class="acoustic-rows">${rows
+    .map(
+      ([label, value]) =>
+        `<div class="acoustic-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`
+    )
+    .join("")}</div>
+    <p class="field-hint">这些是本机估算的补充指标，不参与主评分，也不代表医学测量。</p>`;
+}
+
+/**
+ * Replay/download panel for the current browser-session take. Blob URLs are
+ * deliberately not persisted; the audio is gone once the page reloads.
+ */
+export function takePanelHtml(take, result) {
+  if (!take || !take.url) return "";
+  const exportCsv = Array.isArray(result?.notes) && result.notes.length;
+  const exportTrace = Boolean(result?.chart);
+  return `<section class="take-panel card" aria-label="本次录音">
+    <div class="card-heading">
+      <div>
+        <span class="eyebrow">THIS TAKE</span>
+        <h3>本次录音</h3>
+      </div>
+      <span class="mini-label">${escapeHtml(take.label || "只保留在当前页面")}</span>
+    </div>
+    <div class="take-panel-row">
+      <audio controls preload="metadata" src="${escapeHtml(take.url)}"></audio>
+      <div class="take-actions">
+        <a class="btn btn-ghost btn-sm" href="${escapeHtml(take.url)}" download="${escapeHtml(
+          take.fileName || "voxa-take.wav"
+        )}">${icon("download", 15)} 下载 WAV</a>
+        <button class="btn btn-ghost btn-sm" type="button" data-action="export-json">${icon("book", 15)} 导出报告 JSON</button>
+        ${
+          exportCsv
+            ? `<button class="btn btn-ghost btn-sm" type="button" data-action="export-csv">${icon("trend", 15)} 导出逐音 CSV</button>`
+            : ""
+        }
+        ${
+          exportTrace
+            ? `<button class="btn btn-ghost btn-sm" type="button" data-action="export-trace">${icon("wave", 15)} 导出轨迹 CSV</button>`
+            : ""
+        }
+      </div>
+    </div>
+    <p class="field-hint">${icon("info", 14)} 录音只保留在当前页面，刷新或离开后会清除。想回听或做校准，请先下载。</p>
+  </section>`;
+}
+
+function songLineSectionHtml(result) {
+  const lines = [...result.lines].sort((a, b) => a.index - b.index);
+  const rows = lines
+    .map((line, index) => {
+      const score = Math.max(0, Math.min(100, line.score));
+      const label = score >= 82 ? "稳" : score >= 66 ? "接近" : "要练";
+      const tone = score >= 82 ? "great" : score >= 66 ? "good" : "low";
+      const text = line.text || `第 ${index + 1} 句`;
+      return `<div class="line-report-row">
+        <span class="line-report-index">${String(index + 1).padStart(2, "0")}</span>
+        <div class="line-report-copy">
+          <strong>${escapeHtml(text)}</strong>
+          <small>${line.hitCount}/${line.noteCount} 个音命中${
+            Number.isFinite(line.medianCents) ? ` · 偏差 ${line.medianCents > 0 ? "+" : ""}${Math.round(line.medianCents)} 音分` : ""
+          }</small>
+          <div class="line-report-track"><span style="width:${Math.max(3, score)}%"></span></div>
+        </div>
+        <span class="line-report-score is-${tone}"><strong>${Math.round(score)}</strong><small>${label}</small></span>
+      </div>`;
+    })
+    .join("");
+  return `<section class="line-report-section">
+    <div class="section-heading compact">
+      <div>
+        <span class="eyebrow">LINE BY LINE</span>
+        <h2>逐句音准</h2>
+      </div>
+      <span class="mini-label">${lines.length} 句 · 只列出有目标音的乐句</span>
+    </div>
+    <div class="line-report-list card">${rows}</div>
+  </section>`;
+}
+
+function sequenceNoteSectionHtml(result) {
+  const notes = result.notes.slice(0, 30);
+  return `<section class="note-report-section">
+    <div class="section-heading compact">
+      <div>
+        <span class="eyebrow">NOTE BY NOTE</span>
+        <h2>逐音落点</h2>
+      </div>
+      <span class="mini-label">${result.notes.length} 个目标音</span>
+    </div>
+    <div class="note-result-grid card">
+      ${notes
+        .map(
+          (note) => `<span class="note-result ${note.hit ? "is-hit" : "is-miss"}">
+            <strong>${escapeHtml(note.text || midiNoteName(note.midi))}</strong>
+            <small>${Number.isFinite(note.cents) ? `${note.cents > 0 ? "+" : ""}${Math.round(note.cents)} 音分` : "未检测到"}</small>
+          </span>`
+        )
+        .join("")}
+    </div>
+  </section>`;
 }
 
 function statTile(iconName, value, suffix, label) {
@@ -1123,6 +1321,8 @@ export function modelView(meta = null) {
           <li><strong>明亮度、气息感、紧张度、支撑力</strong>：进入共鸣咬字与声带闭合的评分；音调训练只把它当音色参考。</li>
           <li><strong>YIN 音高追踪</strong>：直接测量音准、音高离散度与尾音偏移。</li>
           <li><strong>本机 DSP</strong>：气流包络、HNR 估算、音节峰、起音速度与持续时长。</li>
+          <li><strong>进阶练习与歌曲跟练</strong>：音阶/琶音/长音按音高逐音比对，歌曲跟练按音符轨道逐句报告，并叠加 Vibrato 的音色观察；跟唱得分以音高和完成度为主。</li>
+          <li><strong>声学细项</strong>：F1/F2 共振峰、Jitter/Shimmer 与 CPPS 类似值只作补充观察，不进入主评分。</li>
         </ul>
       </article>
       <article class="scope-card card scope-unused">
@@ -1131,6 +1331,7 @@ export function modelView(meta = null) {
           <li><strong>稳定性输出</strong>：R² 仅 0.05，改用直接的音高离散度。</li>
           <li><strong>声型 / 音区、技术分类与元音分类头</strong>：部分类别训练样本不足，对新手声音也缺少验证；不把它们变成“结论”。</li>
           <li><strong>歌词对错</strong>：咬字反馈只基于声学起音与音节峰，不核对具体汉字。</li>
+          <li><strong>自动旋律提取、歌词 ASR、节奏/情绪识别</strong>：歌曲跟练需要音符文件，这些能力暂未做，避免把未经验证的输出包装成结论。</li>
         </ul>
       </article>
     </section>
@@ -1148,6 +1349,7 @@ export function modelView(meta = null) {
           <li>音色指数是训练语料内的相对值，不是绝对声压，也不是医学指标。</li>
           <li>评分规则由本应用设计，用来提供练习方向，不是听力测试的金标准。</li>
           <li>不能替代声乐老师，也不能诊断声带疾病。持续沙哑、疼痛时请先看医生。</li>
+          <li>尚未招募真实声乐老师完成盲评校准；<code>tools/calibration</code> 工具包描述的是待执行流程。</li>
         </ul>
       </article>
       <article class="privacy-large card">

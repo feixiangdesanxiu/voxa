@@ -1,13 +1,20 @@
 {
   "name": "voxa-pop-vocal-coach",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "VOXA 流行声乐教练：气息、共鸣咬字、声带闭合与音调训练，本地运行 Vibrato v2.2 声学模型。",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/feixiangdesanxiu/voxa.git"
+  },
+  "homepage": "https://feixiangdesanxiu.github.io/voxa/",
   "scripts": {
     "start": "python serve.py",
-    "test": "node tests/run-tests.mjs",
+    "test": "node tests/run-tests.mjs && node tests/note-files.test.mjs && node tests/dsp-voice.test.mjs && node tests/practice.test.mjs",
     "test:e2e": "node tests/e2e-browser.mjs",
+    "test:e2e:practice": "node tests/e2e-practice.mjs",
     "export:model": "python training/export_vibrato.py"
   }
 }

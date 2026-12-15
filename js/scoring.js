@@ -12,7 +12,7 @@
 import { getTask, scoreBand, GRADE_COLORS } from "./exercises.js";
 import { clamp, sigmoid } from "./dsp.js";
 
-const ENGINE_VERSION = "VoxCoach 1.0 / Vibrato v2.2 quality head + VOXA DSP";
+const ENGINE_VERSION = "VoxCoach 1.1 / Vibrato v2.2 quality head + VOXA DSP";
 
 function pct(value, digits = 0) {
   return `${(clamp(value) * 100).toFixed(digits)}%`;
@@ -114,6 +114,7 @@ function buildResult({ task, score, subscores, metrics, candidates, strengths, f
     raw,
     chart: raw.chart,
     vibrato: raw.vibrato || null,
+    advanced: raw.advanced || null,
     vibratoNote: task.vibratoNote,
     disclaimer:
       "以上是流行声乐练习的教学反馈，不是医学诊断或专业嗓音评估。若出现持续沙哑、疼痛或明显不适，请停止训练并咨询专业人士。",
@@ -492,4 +493,4 @@ export function scoreSession(taskId, raw) {
   return result;
 }
 
-export { ENGINE_VERSION };
+export { ENGINE_VERSION, makeIssue, chooseIssues, buildResult, severityFor };

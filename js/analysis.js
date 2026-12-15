@@ -28,6 +28,7 @@ import {
   clamp,
 } from "./dsp.js";
 import { VIBRATO_SAMPLE_RATE } from "./vibrato.js";
+import { analyzeVoiceMetrics } from "./dsp-voice.js";
 
 export class AnalysisError extends Error {
   constructor(code, message) {
@@ -259,6 +260,8 @@ export async function analyzeTask(taskId, rawSamples, sampleRate, options = {}) 
   const voicedTimes = voiced.map((i) => pitch.times[i]);
   const levelDb = meanDbOfActive(env);
   progress(options.onProgress, "dsp", 0.32, "正在准备音色分析片段…");
+  const advanced = analyzeVoiceMetrics(voiceSamples, voiceSr, pitch, env);
+  progress(options.onProgress, "dsp", 0.38, "正在读取共振峰与周期扰动…");
   const vibrato = await vibratoAnalysis(rawSamples, sampleRate, voicedTimes, task, options);
   progress(options.onProgress, "dsp", 0.93, "正在整理这一次的声音…");
 
@@ -295,6 +298,7 @@ export async function analyzeTask(taskId, rawSamples, sampleRate, options = {}) 
       meanLevelDb: levelDb,
       hnrDb,
       vibrato,
+      advanced,
       chart: {
         kind: "pitch",
         unit: "音分",
@@ -363,6 +367,7 @@ export async function analyzeTask(taskId, rawSamples, sampleRate, options = {}) 
       meanLevelDb: levelDb,
       voiceFrames: voiced.length,
       vibrato,
+      advanced,
       chart: {
         kind: "hnr",
         unit: "dB",
@@ -422,6 +427,7 @@ export async function analyzeTask(taskId, rawSamples, sampleRate, options = {}) 
       meanLevelDb: levelDb,
       voiceFrames: voiced.length,
       vibrato,
+      advanced,
       chart: {
         kind: "syllables",
         unit: "% 能量",
